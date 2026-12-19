@@ -39,7 +39,6 @@ local cfg = {
     SpinSpeed = 18,
     AimAngle = 18,
     TargetVehicles = true, -- aimbot and silent aim also pick players who are seated in a vehicle
-    TeamCheck = true,      -- aimbot and silent aim skip players on your own team
     MaxDist = 3000,
     ESP_Max = 2500,
     SkelMax = 350,
@@ -57,7 +56,6 @@ local cfg = {
     ESP_ChamsOpacity = 40, -- percent fill
     ESP_Fade = true,
     ESP_ColorMode = 1,     -- 1 static, 2 rainbow, 3 health, 4 team, 5 visibility
-    ESP_HideTeam = false,  -- do not draw players on your own team
 }
 
 local holding = false
@@ -143,17 +141,9 @@ local function isInVehicle(plr)
     return hum.Sit or hum.SeatPart ~= nil
 end
 
--- same Team object on both sides. games without teams, or that only recolor players, are never matched
-local function isTeammate(plr)
-    local mine = LocalPlayer.Team
-    return mine ~= nil and plr.Team == mine
-end
-
--- alive, not a teammate when TeamCheck is on, and seated players only count when TargetVehicles is on
+-- alive, and seated players only count when TargetVehicles is on
 local function targetable(plr)
-    return alive(plr)
-        and (cfg.TargetVehicles or not isInVehicle(plr))
-        and not (cfg.TeamCheck and isTeammate(plr))
+    return alive(plr) and (cfg.TargetVehicles or not isInVehicle(plr))
 end
 
 local function angleTo(part)
@@ -2747,8 +2737,6 @@ do
         function(v) cfg.MaxDist = v end, " studs")
     addToggle(c, "Target players in vehicles", function() return cfg.TargetVehicles end,
         function(v) cfg.TargetVehicles = v end, { quiet = true })
-    addToggle(c, "Team check", function() return cfg.TeamCheck end,
-        function(v) cfg.TeamCheck = v end, { quiet = true })
 
     local s = addCard(pCombat.left, "Spinbot")
     addToggle(s, "Spinbot", function() return cfg.Spinbot end, function(v) cfg.Spinbot = v end)
@@ -2836,7 +2824,6 @@ do
     addToggle(e, "Off-screen arrows", function() return cfg.ESP_Arrows end, function(v) cfg.ESP_Arrows = v end, { quiet = true })
     addToggle(e, "Chams", function() return cfg.ESP_Chams end, function(v) cfg.ESP_Chams = v end)
     addToggle(e, "Distance fade", function() return cfg.ESP_Fade end, function(v) cfg.ESP_Fade = v end, { quiet = true })
-    addToggle(e, "Hide teammates", function() return cfg.ESP_HideTeam end, function(v) cfg.ESP_HideTeam = v end, { quiet = true })
 
     local st = addCard(pVis.right, "ESP Style")
     addDropdown(st, "Color mode",
@@ -3329,7 +3316,7 @@ function ESPX.render()
 
     for plr, e in pairs(drawings) do
         local active = false
-        if cfg.ESP and c and alive(plr) and not (cfg.ESP_HideTeam and not e.isSelf and isTeammate(plr)) then
+        if cfg.ESP and c and alive(plr) then
             local char = plr.Character
             local root = char:FindFirstChild("HumanoidRootPart")
             local head = char:FindFirstChild("Head") or root
