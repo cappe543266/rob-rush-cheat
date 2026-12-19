@@ -42,6 +42,20 @@ local cfg = {
     MaxDist = 3000,
     ESP_Max = 2500,
     SkelMax = 350,
+    ESP_Fill = true,
+    ESP_FillAlpha = 18,    -- percent opacity of the box fill
+    ESP_BoxStyle = 1,      -- 1 corners, 2 full
+    ESP_Health = true,
+    ESP_Weapon = true,
+    ESP_Head = true,
+    ESP_Tracers = true,
+    ESP_TracerOrigin = 1,  -- 1 bottom, 2 center, 3 mouse
+    ESP_Arrows = true,
+    ESP_ArrowRadius = 220, -- px from screen center
+    ESP_Chams = false,
+    ESP_ChamsOpacity = 40, -- percent fill
+    ESP_Fade = true,
+    ESP_ColorMode = 1,     -- 1 static, 2 rainbow, 3 health, 4 team, 5 visibility
 }
 
 local holding = false
@@ -951,60 +965,103 @@ do
 end
 
 -- ===================== ESP =====================
+-- every Drawing is created the first time a feature needs it, so a player costs nothing for what is switched off.
+-- helpers live in one table: this file is close to Lua's 200-locals cap
+local ESPX = {
+    frame  = 0,
+    params = RaycastParams.new(),
+    tfrom  = Vector2.new(0, 0),
+    folder = nil,
+    VIS    = Color3.fromRGB(80, 220, 120),
+    HID    = Color3.fromRGB(255, 70, 70),
+    BLACK  = Color3.new(0, 0, 0),
+    WHITE  = Color3.new(1, 1, 1),
+    GREY   = Color3.fromRGB(190, 200, 215),
+    Z      = { fill = 1, boxol = 2, box = 3, hpbg = 3, hp = 4, arrow = 4 },
+    init   = {},
+    skKeys = { "sk1", "sk2", "sk3", "sk4", "sk5", "sk6", "sk7", "sk8", "sk9", "sk10" },
+    cKeys  = { "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8" },
+}
+ESPX.params.FilterType = Enum.RaycastFilterType.Exclude
+
+-- static properties per drawing key, applied once at creation
+ESPX.init.fill   = function(o) o.Filled = true; o.Thickness = 1 end
+ESPX.init.boxol  = function(o) o.Thickness = 3.5; o.Color = ESPX.BLACK end
+ESPX.init.hpbg   = function(o) o.Thickness = 4; o.Color = ESPX.BLACK end
+ESPX.init.hp     = function(o) o.Thickness = 2 end
+ESPX.init.hptext = function(o) o.Size = 10 end
+ESPX.init.name   = function(o) o.Size = 13 end
+ESPX.init.dist   = function(o) o.Size = 12; o.Color = DIST_COLOR end
+ESPX.init.weapon = function(o) o.Size = 11; o.Color = ESPX.GREY end
+ESPX.init.head   = function(o) o.NumSides = 20; o.Thickness = 1.5 end
+ESPX.init.tracer = function(o) o.Thickness = 1 end
+for i = 1, 8 do
+    ESPX.init["c" .. i] = function(o) o.Thickness = 2 end
+end
+
+function ESPX.obj(e, key, kind)
+    local o = e.o[key]
+    if o then return o end
+    o = nd(kind)
+    if not o then return nil end
+    o.Visible = false
+    if kind == "Text" then
+        o.Center = true
+        o.Outline = true
+        o.OutlineColor = ESPX.BLACK
+        o.Size = 13
+        o.Color = ESPX.WHITE
+        pcall(function() o.Font = 2 end)
+    elseif kind == "Line" then
+        o.Thickness = 1.5
+    elseif kind == "Square" then
+        o.Thickness = 1.5
+        o.Filled = false
+    elseif kind == "Circle" then
+        o.NumSides = 24
+        o.Thickness = 1.5
+        o.Filled = false
+    elseif kind == "Triangle" then
+        o.Thickness = 1.5
+        o.Filled = true
+    end
+    local init = ESPX.init[key]
+    if init then init(o) end
+    pcall(function() o.ZIndex = ESPX.Z[key] or 5 end)
+    e.o[key] = o
+    return o
+end
+
+-- fetch (or create) a drawing, mark it as used this frame and show it
+function ESPX.use(e, key, kind, alpha)
+    local o = ESPX.obj(e, key, kind)
+    if o then
+        e.seen[key] = ESPX.frame
+        o.Visible = true
+        o.Transparency = alpha or 1
+    end
+    return o
+end
+
 local function clearPlr(plr)
     local t = drawings[plr]
     if not t then return end
-    pcall(function() if t.box then t.box:Remove() end end)
-    pcall(function() if t.name then t.name:Remove() end end)
-    pcall(function() if t.dist then t.dist:Remove() end end)
-    if t.lines then
-        for _, ln in ipairs(t.lines) do pcall(function() ln:Remove() end) end
+    for _, o in pairs(t.o) do
+        pcall(function() o:Remove() end)
     end
+    if t.hl then pcall(function() t.hl:Destroy() end) end
     drawings[plr] = nil
 end
 
 local function ensure(plr)
     if drawings[plr] then return end
-    local isSelf = (plr == LocalPlayer)
-
-    local box = nd("Square")
-    if box then
-        box.Thickness = 1.5
-        box.Filled = false
-        box.Color = isSelf and SELF_SKEL_COLOR or BOX_COLOR
-        box.Visible = false
-    end
-
-    local name = nd("Text")
-    if name then
-        name.Size = 13
-        name.Center = true
-        name.Outline = true
-        name.Color = isSelf and SELF_SKEL_COLOR or NAME_COLOR
-        name.Visible = false
-    end
-
-    local dist = nd("Text")
-    if dist then
-        dist.Size = 12
-        dist.Center = true
-        dist.Outline = true
-        dist.Color = DIST_COLOR
-        dist.Visible = false
-    end
-
-    local lines = {}
-    for _ = 1, #BONES do
-        local ln = nd("Line")
-        if ln then
-            ln.Thickness = 1.5
-            ln.Color = isSelf and SELF_SKEL_COLOR or SKEL_COLOR
-            ln.Visible = false
-            lines[#lines + 1] = ln
-        end
-    end
-
-    drawings[plr] = { box = box, name = name, dist = dist, lines = lines, isSelf = isSelf }
+    drawings[plr] = {
+        o = {}, seen = {},
+        isSelf = (plr == LocalPlayer),
+        hue = (plr.UserId % 100) / 100,
+        vis = true, visT = 0,
+        hl = nil,
+    }
 end
 
 local function closest()
@@ -1085,14 +1142,22 @@ local LIMITS = {
     SilentChance = { 1, 100 },
     RecoilV      = { 0, 100 },
     RecoilH      = { 0, 100 },
+    ESP_FillAlpha    = { 0, 60 },
+    ESP_ArrowRadius  = { 80, 600 },
+    ESP_ChamsOpacity = { 0, 100 },
+    ESP_BoxStyle     = { 1, 2 },
+    ESP_TracerOrigin = { 1, 3 },
+    ESP_ColorMode    = { 1, 5 },
 }
 
 local CFG_DIR = "RobLow"
 local CFG_FILE = "RobLow/config.json"
 
-local TI_FAST = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local TI_MED  = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local TI_POP  = TweenInfo.new(0.34, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local TI = {
+    FAST = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    MED  = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+    POP  = TweenInfo.new(0.34, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+}
 
 local function tween(inst, info, props)
     local t = TweenService:Create(inst, info, props)
@@ -1220,6 +1285,8 @@ local function t2col(t)
     return Color3.fromRGB(math.clamp(r, 0, 255), math.clamp(g, 0, 255), math.clamp(b, 0, 255))
 end
 
+local installLogo
+do
 -- ---- logo (embedded 128px PNG, written to RobLow/logo.png once, loaded with getcustomasset) ----
 -- [source: Olivia's RL monogram, cropped to square + resized | not yet confirmed rendering in an executor]
 local LOGO_FILE = "RobLow/logo.png"
@@ -1522,6 +1589,29 @@ local LOGO_B64 = table.concat({
     "emMbx1Z+bwKH8wT/BCvxwrhD9Qlfbao/9jN1hzfmnxMIh9fhBcJhjsDhdXgdXv906/8DAkdL9uyA8ogAAAAASUVORK5CYII="
 })
 
+    installLogo = function(logoImg, logoFallback)
+    if type(getcustomasset) ~= "function" or type(writefile) ~= "function" or type(isfile) ~= "function" then
+        return
+    end
+    pcall(function()
+        if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(CFG_DIR) then
+            makefolder(CFG_DIR)
+        end
+    end)
+    local okE, exists = pcall(isfile, LOGO_FILE)
+    if not (okE and exists) then
+        local okW = pcall(function() writefile(LOGO_FILE, b64decode(LOGO_B64)) end)
+        if not okW then return end
+    end
+    local okA, asset = pcall(getcustomasset, LOGO_FILE)
+    if okA and type(asset) == "string" and asset ~= "" then
+        logoImg.Image = asset
+        logoImg.Visible = true
+        logoFallback.Visible = false
+    end
+    end
+end
+
 -- ---- root gui ----
 local gui = Instance.new("ScreenGui")
 gui.Name = "RobLowUI"
@@ -1583,6 +1673,7 @@ animScale.Parent = main
 local sidebar = mkFrame(main, UDim2.new(0, 156, 1, 0), nil, COL.sidebar)
 mkFrame(sidebar, UDim2.new(0, 1, 1, 0), UDim2.new(1, -1, 0, 0), COL.border)
 
+do
 -- text monogram shows until (and unless) the image loads
 local logoFallback = mkLabel(sidebar, "RL", 22, Enum.Font.GothamBlack, Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
 logoFallback.Size = UDim2.new(0, 44, 0, 44)
@@ -1608,36 +1699,18 @@ local logoSub = mkLabel(sidebar, "client suite  ·  ui 2.0", 10, Enum.Font.Gotha
 logoSub.Size = UDim2.new(1, -66, 0, 14)
 logoSub.Position = UDim2.new(0, 63, 0, 37)
 
-task.spawn(function()
-    if type(getcustomasset) ~= "function" or type(writefile) ~= "function" or type(isfile) ~= "function" then
-        return
-    end
-    pcall(function()
-        if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(CFG_DIR) then
-            makefolder(CFG_DIR)
-        end
-    end)
-    local okE, exists = pcall(isfile, LOGO_FILE)
-    if not (okE and exists) then
-        local okW = pcall(function() writefile(LOGO_FILE, b64decode(LOGO_B64)) end)
-        if not okW then return end
-    end
-    local okA, asset = pcall(getcustomasset, LOGO_FILE)
-    if okA and type(asset) == "string" and asset ~= "" then
-        logoImg.Image = asset
-        logoImg.Visible = true
-        logoFallback.Visible = false
-    end
-end)
+task.spawn(installLogo, logoImg, logoFallback)
 
 local menuCap = mkLabel(sidebar, "MENU", 10, Enum.Font.GothamBold, COL.dim)
 menuCap.Size = UDim2.new(1, -24, 0, 14)
 menuCap.Position = UDim2.new(0, 17, 0, 74)
+end
 
 local tabPill = mkFrame(sidebar, UDim2.new(0, 3, 0, 22), UDim2.new(0, 0, 0, 100), COL.accent)
 corner(tabPill, 2)
 gradient(tabPill, 90)
 
+do
 local userCard = mkFrame(sidebar, UDim2.new(1, -16, 0, 52), UDim2.new(0, 8, 1, -60), COL.card)
 corner(userCard, 10)
 stroke(userCard)
@@ -1665,6 +1738,7 @@ task.spawn(function()
     end)
     if ok and content then avatar.Image = content end
 end)
+end
 
 -- content area
 local content = mkFrame(main, UDim2.new(1, -156, 1, 0), UDim2.new(0, 156, 0, 0), COL.bg, 1)
@@ -1703,10 +1777,10 @@ do
     pad.Parent = searchBox
 end
 searchBox.Focused:Connect(function()
-    tween(searchStroke, TI_FAST, { Color = COL.accent })
+    tween(searchStroke, TI.FAST, { Color = COL.accent })
 end)
 searchBox.FocusLost:Connect(function()
-    tween(searchStroke, TI_FAST, { Color = COL.border })
+    tween(searchStroke, TI.FAST, { Color = COL.border })
 end)
 
 local closeBtn = Instance.new("TextButton")
@@ -1723,10 +1797,10 @@ closeBtn.Parent = header
 corner(closeBtn, 8)
 stroke(closeBtn)
 closeBtn.MouseEnter:Connect(function()
-    tween(closeBtn, TI_FAST, { BackgroundColor3 = COL.bad, TextColor3 = Color3.new(1, 1, 1) })
+    tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.bad, TextColor3 = Color3.new(1, 1, 1) })
 end)
 closeBtn.MouseLeave:Connect(function()
-    tween(closeBtn, TI_FAST, { BackgroundColor3 = COL.field, TextColor3 = COL.dim })
+    tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.field, TextColor3 = COL.dim })
 end)
 
 local pagesHolder = mkFrame(content, UDim2.new(1, 0, 1, -92), UDim2.new(0, 0, 0, 62), COL.bg, 1)
@@ -1794,10 +1868,10 @@ local function notify(title, text, col, force)
     tx.Size = UDim2.new(1, -30, 0, 14)
     tx.Position = UDim2.new(0, 22, 0, 25)
 
-    tween(t, TI_MED, { Position = UDim2.new(0, 0, 0, 0), GroupTransparency = 0 })
+    tween(t, TI.MED, { Position = UDim2.new(0, 0, 0, 0), GroupTransparency = 0 })
     task.delay(2.8, function()
         if not wrap.Parent then return end
-        tween(t, TI_MED, { Position = UDim2.new(0, 40, 0, 0), GroupTransparency = 1 })
+        tween(t, TI.MED, { Position = UDim2.new(0, 40, 0, 0), GroupTransparency = 1 })
         task.delay(0.3, function()
             if wrap.Parent then wrap:Destroy() end
         end)
@@ -1850,17 +1924,17 @@ local function selectTab(name)
         local p = pages[n]
         local on = (n == name)
         p.frame.Visible = on
-        tween(p.btn, TI_FAST, { BackgroundTransparency = on and 0 or 1 })
-        tween(p.lab, TI_FAST, { TextColor3 = on and COL.text or COL.dim })
-        tween(p.ico, TI_FAST, { BackgroundColor3 = on and COL.cardHi or COL.field })
+        tween(p.btn, TI.FAST, { BackgroundTransparency = on and 0 or 1 })
+        tween(p.lab, TI.FAST, { TextColor3 = on and COL.text or COL.dim })
+        tween(p.ico, TI.FAST, { BackgroundColor3 = on and COL.cardHi or COL.field })
         p.icoL.TextColor3 = on and COL.accent or COL.dim
         if on then
-            tween(tabPill, TI_MED, { Position = UDim2.new(0, 0, 0, p.y + 8) })
+            tween(tabPill, TI.MED, { Position = UDim2.new(0, 0, 0, p.y + 8) })
             headTitle.Text = n
             headSub.Text = p.sub
             if prev ~= name then
                 p.frame.Position = UDim2.new(0, 0, 0, 14)
-                tween(p.frame, TI_MED, { Position = UDim2.new(0, 0, 0, 0) })
+                tween(p.frame, TI.MED, { Position = UDim2.new(0, 0, 0, 0) })
             end
         end
     end
@@ -1932,10 +2006,10 @@ local function addTab(name, sub)
 
     btn.MouseButton1Click:Connect(function() selectTab(name) end)
     btn.MouseEnter:Connect(function()
-        if activeTab ~= name then tween(btn, TI_FAST, { BackgroundTransparency = 0.6 }) end
+        if activeTab ~= name then tween(btn, TI.FAST, { BackgroundTransparency = 0.6 }) end
     end)
     btn.MouseLeave:Connect(function()
-        if activeTab ~= name then tween(btn, TI_FAST, { BackgroundTransparency = 1 }) end
+        if activeTab ~= name then tween(btn, TI.FAST, { BackgroundTransparency = 1 }) end
     end)
     return entry
 end
@@ -2076,8 +2150,8 @@ local function addToggle(card, text, get, set, opts)
 
     local function render()
         local on = get()
-        tween(track, TI_FAST, { BackgroundColor3 = on and COL.accent or COL.switchOff })
-        tween(knob, TI_FAST, {
+        tween(track, TI.FAST, { BackgroundColor3 = on and COL.accent or COL.switchOff })
+        tween(knob, TI.FAST, {
             Position = on and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
         })
         lab.TextColor3 = on and COL.text or COL.dim
@@ -2089,8 +2163,8 @@ local function addToggle(card, text, get, set, opts)
         if get() then track.BackgroundColor3 = COL.accent end
     end)
 
-    row.MouseEnter:Connect(function() tween(row, TI_FAST, { BackgroundTransparency = 0.4 }) end)
-    row.MouseLeave:Connect(function() tween(row, TI_FAST, { BackgroundTransparency = 1 }) end)
+    row.MouseEnter:Connect(function() tween(row, TI.FAST, { BackgroundTransparency = 0.4 }) end)
+    row.MouseLeave:Connect(function() tween(row, TI.FAST, { BackgroundTransparency = 1 }) end)
     row.MouseButton1Click:Connect(function()
         local v = not get()
         set(v)
@@ -2179,7 +2253,7 @@ local function addSlider(card, text, minV, maxV, step, get, set, suffix)
         if i.UserInputType == Enum.UserInputType.MouseButton1
             or i.UserInputType == Enum.UserInputType.Touch then
             dragging = true
-            tween(knob, TI_FAST, { Size = UDim2.new(0, 18, 0, 18) })
+            tween(knob, TI.FAST, { Size = UDim2.new(0, 18, 0, 18) })
             setFromX(i.Position.X)
         end
     end)
@@ -2193,7 +2267,7 @@ local function addSlider(card, text, minV, maxV, step, get, set, suffix)
         if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1
             or i.UserInputType == Enum.UserInputType.Touch) then
             dragging = false
-            tween(knob, TI_FAST, { Size = UDim2.new(0, 14, 0, 14) })
+            tween(knob, TI.FAST, { Size = UDim2.new(0, 14, 0, 14) })
         end
     end)
 
@@ -2245,8 +2319,8 @@ local function addDropdown(card, text, getNames, getIndex, onPick)
     chev.Size = UDim2.new(0, 24, 1, 0)
     chev.Position = UDim2.new(1, -28, 0, 0)
 
-    box.MouseEnter:Connect(function() tween(boxStroke, TI_FAST, { Color = COL.accent }) end)
-    box.MouseLeave:Connect(function() tween(boxStroke, TI_FAST, { Color = COL.border }) end)
+    box.MouseEnter:Connect(function() tween(boxStroke, TI.FAST, { Color = COL.accent }) end)
+    box.MouseLeave:Connect(function() tween(boxStroke, TI.FAST, { Color = COL.border }) end)
 
     local listFrame = Instance.new("Frame")
     listFrame.Size = UDim2.new(1, -16, 0, 0)
@@ -2295,11 +2369,11 @@ local function addDropdown(card, text, getNames, getIndex, onPick)
             local h = rebuild()
             listFrame.Visible = true
             listFrame.Size = UDim2.new(1, -16, 0, 0)
-            tween(listFrame, TI_MED, { Size = UDim2.new(1, -16, 0, h) })
-            tween(row, TI_MED, { Size = UDim2.new(1, 0, 0, BASE + h + 4) })
+            tween(listFrame, TI.MED, { Size = UDim2.new(1, -16, 0, h) })
+            tween(row, TI.MED, { Size = UDim2.new(1, 0, 0, BASE + h + 4) })
         else
-            tween(listFrame, TI_FAST, { Size = UDim2.new(1, -16, 0, 0) })
-            tween(row, TI_FAST, { Size = UDim2.new(1, 0, 0, BASE) })
+            tween(listFrame, TI.FAST, { Size = UDim2.new(1, -16, 0, 0) })
+            tween(row, TI.FAST, { Size = UDim2.new(1, 0, 0, BASE) })
             task.delay(0.15, function()
                 if not isOpen then listFrame.Visible = false end
             end)
@@ -2385,16 +2459,16 @@ local function addButton(card, text, fn)
     local s = stroke(b)
 
     b.MouseEnter:Connect(function()
-        tween(b, TI_FAST, { BackgroundColor3 = COL.cardHi })
-        tween(s, TI_FAST, { Color = COL.accent })
+        tween(b, TI.FAST, { BackgroundColor3 = COL.cardHi })
+        tween(s, TI.FAST, { Color = COL.accent })
     end)
     b.MouseLeave:Connect(function()
-        tween(b, TI_FAST, { BackgroundColor3 = COL.field })
-        tween(s, TI_FAST, { Color = COL.border })
+        tween(b, TI.FAST, { BackgroundColor3 = COL.field })
+        tween(s, TI.FAST, { Color = COL.border })
     end)
     b.MouseButton1Click:Connect(function()
         b.BackgroundColor3 = COL.accent
-        tween(b, TI_MED, { BackgroundColor3 = COL.cardHi })
+        tween(b, TI.MED, { BackgroundColor3 = COL.cardHi })
         local ok, err = pcall(fn)
         if not ok then warn("[RobLow] button '" .. text .. "' failed: " .. tostring(err)) end
     end)
@@ -2429,8 +2503,8 @@ local function addSwatches(card, text, colors, onPick)
         b.MouseButton1Click:Connect(function()
             onPick(c)
         end)
-        b.MouseEnter:Connect(function() tween(b, TI_FAST, { Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(0, 6 + (i - 1) * 32, 0, 24) }) end)
-        b.MouseLeave:Connect(function() tween(b, TI_FAST, { Size = UDim2.new(0, 24, 0, 24), Position = UDim2.new(0, 8 + (i - 1) * 32, 0, 26) }) end)
+        b.MouseEnter:Connect(function() tween(b, TI.FAST, { Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(0, 6 + (i - 1) * 32, 0, 24) }) end)
+        b.MouseLeave:Connect(function() tween(b, TI.FAST, { Size = UDim2.new(0, 24, 0, 24), Position = UDim2.new(0, 8 + (i - 1) * 32, 0, 26) }) end)
     end
 
     onAccent(function()
@@ -2600,13 +2674,13 @@ local function setMenu(v)
         holder.Visible = true
         modal.Visible = true
         refreshAll()
-        tween(main, TI_MED, { GroupTransparency = 0 })
-        tween(animScale, TI_POP, { Scale = 1 })
-        tween(glow, TI_MED, { BackgroundTransparency = 0.9 })
+        tween(main, TI.MED, { GroupTransparency = 0 })
+        tween(animScale, TI.POP, { Scale = 1 })
+        tween(glow, TI.MED, { BackgroundTransparency = 0.9 })
     else
-        tween(main, TI_FAST, { GroupTransparency = 1 })
-        tween(animScale, TI_FAST, { Scale = 0.95 })
-        tween(glow, TI_FAST, { BackgroundTransparency = 1 })
+        tween(main, TI.FAST, { GroupTransparency = 1 })
+        tween(animScale, TI.FAST, { Scale = 0.95 })
+        tween(glow, TI.FAST, { BackgroundTransparency = 1 })
         task.delay(0.18, function()
             if not menuOpen and token == menuToken then
                 holder.Visible = false
@@ -2720,9 +2794,12 @@ end
 
 -- Visuals
 do
+    local BOXSTYLES = { "Corners", "Full" }
+    local COLMODES = { "Static", "Rainbow", "Health", "Team", "Visibility" }
+    local TRACERS = { "Bottom", "Center", "Mouse" }
+
     local e = addCard(pVis.left, "ESP")
     addToggle(e, "ESP Master", function() return cfg.ESP end, function(v) cfg.ESP = v end)
-    addToggle(e, "Name", function() return cfg.ESP_Name end, function(v) cfg.ESP_Name = v end, { quiet = true })
     addToggle(e, "Box", function() return cfg.ESP_Box end, function(v) cfg.ESP_Box = v end, {
         quiet = true,
         swatch = {
@@ -2730,7 +2807,11 @@ do
             cycle = function() BOX_COLOR = nextSwatch(BOX_COLOR) end,
         },
     })
+    addToggle(e, "Box fill", function() return cfg.ESP_Fill end, function(v) cfg.ESP_Fill = v end, { quiet = true })
+    addToggle(e, "Health bar", function() return cfg.ESP_Health end, function(v) cfg.ESP_Health = v end, { quiet = true })
+    addToggle(e, "Name", function() return cfg.ESP_Name end, function(v) cfg.ESP_Name = v end, { quiet = true })
     addToggle(e, "Distance", function() return cfg.ESP_Dist end, function(v) cfg.ESP_Dist = v end, { quiet = true })
+    addToggle(e, "Weapon", function() return cfg.ESP_Weapon end, function(v) cfg.ESP_Weapon = v end, { quiet = true })
     addToggle(e, "Skeleton", function() return cfg.ESP_Skel end, function(v) cfg.ESP_Skel = v end, {
         quiet = true,
         swatch = {
@@ -2738,6 +2819,34 @@ do
             cycle = function() SKEL_COLOR = nextSwatch(SKEL_COLOR) end,
         },
     })
+    addToggle(e, "Head dot", function() return cfg.ESP_Head end, function(v) cfg.ESP_Head = v end, { quiet = true })
+    addToggle(e, "Tracers", function() return cfg.ESP_Tracers end, function(v) cfg.ESP_Tracers = v end, { quiet = true })
+    addToggle(e, "Off-screen arrows", function() return cfg.ESP_Arrows end, function(v) cfg.ESP_Arrows = v end, { quiet = true })
+    addToggle(e, "Chams", function() return cfg.ESP_Chams end, function(v) cfg.ESP_Chams = v end)
+    addToggle(e, "Distance fade", function() return cfg.ESP_Fade end, function(v) cfg.ESP_Fade = v end, { quiet = true })
+
+    local st = addCard(pVis.right, "ESP Style")
+    addDropdown(st, "Color mode",
+        function() return COLMODES end,
+        function() return cfg.ESP_ColorMode end,
+        function(i) cfg.ESP_ColorMode = i end)
+    addDropdown(st, "Box style",
+        function() return BOXSTYLES end,
+        function() return cfg.ESP_BoxStyle end,
+        function(i) cfg.ESP_BoxStyle = i end)
+    addDropdown(st, "Tracer origin",
+        function() return TRACERS end,
+        function() return cfg.ESP_TracerOrigin end,
+        function(i) cfg.ESP_TracerOrigin = i end)
+    addSlider(st, "Box fill opacity", 0, 60, 1,
+        function() return cfg.ESP_FillAlpha end,
+        function(v) cfg.ESP_FillAlpha = v end, "%")
+    addSlider(st, "Chams opacity", 0, 100, 5,
+        function() return cfg.ESP_ChamsOpacity end,
+        function(v) cfg.ESP_ChamsOpacity = v end, "%")
+    addSlider(st, "Arrow radius", 80, 600, 10,
+        function() return cfg.ESP_ArrowRadius end,
+        function(v) cfg.ESP_ArrowRadius = v end, " px")
 
     local r = addCard(pVis.right, "ESP Range")
     addSlider(r, "ESP max range", 100, 5000, 50,
@@ -2945,95 +3054,285 @@ RunService.Heartbeat:Connect(function(dt)
     doSpin(dt)
 end)
 
-RunService.RenderStepped:Connect(function()
-    local my = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+-- ===================== ESP RENDER =====================
+function ESPX.seg(e, key, ax, ay, bx, by, col, alpha)
+    local ln = ESPX.use(e, key, "Line", alpha)
+    if ln then
+        ln.From = Vector2.new(ax, ay)
+        ln.To = Vector2.new(bx, by)
+        ln.Color = col
+    end
+end
 
-    for plr, e in pairs(drawings) do
-        local hide = function()
-            if e.box then e.box.Visible = false end
-            if e.name then e.name.Visible = false end
-            if e.dist then e.dist.Visible = false end
-            for _, ln in ipairs(e.lines) do ln.Visible = false end
+-- pointer on a circle around the screen center, aimed at a target that is off screen
+function ESPX.arrow(e, c, vp, worldPos, col, alpha)
+    local rel = c.CFrame:PointToObjectSpace(worldPos)
+    local dir = Vector2.new(rel.X, -rel.Y)
+    if dir.Magnitude < 1e-3 then
+        dir = Vector2.new(0, 1)
+    else
+        dir = dir.Unit
+    end
+    local radius = math.min(cfg.ESP_ArrowRadius, math.min(vp.X, vp.Y) / 2 - 20)
+    local p = vp / 2 + dir * radius
+    local size = 13
+    local perp = Vector2.new(-dir.Y, dir.X)
+    local tri = ESPX.use(e, "arrow", "Triangle", alpha)
+    if tri then
+        tri.PointA = p + dir * size
+        tri.PointB = p - dir * (size * 0.6) + perp * (size * 0.7)
+        tri.PointC = p - dir * (size * 0.6) - perp * (size * 0.7)
+        tri.Color = col
+    end
+end
+
+-- Highlight-based chams. not confirmed rendering from the gui container on every executor.
+function ESPX.chams(e, char, col)
+    if not cfg.ESP_Chams then
+        if e.hl and e.hl.Enabled then e.hl.Enabled = false end
+        return
+    end
+    local hl = e.hl
+    if not hl or not hl.Parent then
+        if not ESPX.folder or not ESPX.folder.Parent then
+            local f = Instance.new("Folder")
+            f.Name = "RobLowCham"
+            f.Parent = gui.Parent
+            ESPX.folder = f
         end
+        hl = Instance.new("Highlight")
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.OutlineTransparency = 0
+        hl.Parent = ESPX.folder
+        e.hl = hl
+    end
+    if hl.Adornee ~= char then hl.Adornee = char end
+    if not hl.Enabled then hl.Enabled = true end
+    hl.FillColor = col
+    hl.OutlineColor = col
+    hl.FillTransparency = 1 - cfg.ESP_ChamsOpacity / 100
+end
 
-        if not cfg.ESP or not alive(plr) then
-            hide()
-        else
-            local char = plr.Character
-            local root = char:FindFirstChild("HumanoidRootPart")
-            local head = char:FindFirstChild("Head") or root
-            if not root then
-                hide()
-            else
-                local distM = 0
-                if not e.isSelf and my then
-                    distM = (root.Position - my.Position).Magnitude
-                end
+-- returns true when the player passed the range gate (chams and drawings were handled)
+function ESPX.player(plr, e, char, root, head, hum, c, my, vp, now)
+    local isSelf = e.isSelf
+    local distM = 0
+    if not isSelf and my then distM = (root.Position - my.Position).Magnitude end
+    if not isSelf and distM > cfg.ESP_Max then return false end
 
-                if not e.isSelf and distM > cfg.ESP_Max then
-                    hide()
-                else
-                    if not e.isSelf then
-                        local top, o1 = w2s(head.Position + Vector3.new(0, 0.9, 0))
-                        local bot, o2 = w2s(root.Position - Vector3.new(0, 2.6, 0))
-                        if o1 and o2 then
-                            local h = math.abs(top.Y - bot.Y)
-                            local w = math.max(h * 0.5, 4)
-                            local cx = (top.X + bot.X) / 2
+    local hpRatio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+    local alpha = 1
+    if cfg.ESP_Fade and not isSelf then
+        alpha = 1 - 0.65 * math.clamp(distM / math.max(cfg.ESP_Max, 1), 0, 1)
+    end
 
-                            if e.box then
-                                e.box.Size = Vector2.new(w, h)
-                                e.box.Position = Vector2.new(cx - w / 2, top.Y)
-                                e.box.Color = BOX_COLOR
-                                e.box.Visible = cfg.ESP_Box
-                            end
-                            if e.name then
-                                e.name.Text = plr.Name
-                                e.name.Position = Vector2.new(cx, top.Y - 15)
-                                e.name.Visible = cfg.ESP_Name
-                            end
-                            if e.dist then
-                                e.dist.Text = math.floor(distM) .. "m"
-                                e.dist.Position = Vector2.new(cx, bot.Y + 3)
-                                e.dist.Visible = cfg.ESP_Dist
-                            end
-                        else
-                            if e.box then e.box.Visible = false end
-                            if e.name then e.name.Visible = false end
-                            if e.dist then e.dist.Visible = false end
-                        end
-                    end
+    -- primary color for box, tracer, arrow, head dot and chams
+    local mode = cfg.ESP_ColorMode
+    local col = BOX_COLOR
+    if mode == 2 then
+        col = Color3.fromHSV((now * 0.25 + e.hue) % 1, 0.75, 1)
+    elseif mode == 3 then
+        col = Color3.fromHSV(hpRatio * 0.33, 1, 1)
+    elseif mode == 4 then
+        if plr.Team then col = plr.TeamColor.Color end
+    elseif mode == 5 and not isSelf then
+        if now - e.visT > 0.08 then
+            e.visT = now
+            local origin = c.CFrame.Position
+            ESPX.params.FilterDescendantsInstances = { LocalPlayer.Character }
+            local res = workspace:Raycast(origin, head.Position - origin, ESPX.params)
+            e.vis = res == nil or res.Instance:IsDescendantOf(char)
+        end
+        col = e.vis and ESPX.VIS or ESPX.HID
+    end
 
-                    local drawSkel = cfg.ESP_Skel and (e.isSelf or distM <= cfg.SkelMax)
-                    if drawSkel then
-                        for i, pair in ipairs(BONES) do
-                            local ln = e.lines[i]
-                            if ln then
-                                local a = char:FindFirstChild(pair[1])
-                                local b = char:FindFirstChild(pair[2])
-                                if a and b and a:IsA("BasePart") and b:IsA("BasePart") then
-                                    local sa, oa = w2s(a.Position)
-                                    local sb, ob = w2s(b.Position)
-                                    if oa and ob then
-                                        ln.From = sa
-                                        ln.To = sb
-                                        ln.Color = e.isSelf and SELF_SKEL_COLOR or SKEL_COLOR
-                                        ln.Visible = true
-                                    else
-                                        ln.Visible = false
-                                    end
-                                else
-                                    ln.Visible = false
-                                end
-                            end
-                        end
-                    else
-                        for _, ln in ipairs(e.lines) do ln.Visible = false end
+    -- skeleton, also drawn for yourself
+    if cfg.ESP_Skel and (isSelf or distM <= cfg.SkelMax) then
+        local skCol = isSelf and SELF_SKEL_COLOR or (mode == 1 and SKEL_COLOR or col)
+        for i, pair in ipairs(BONES) do
+            local a = char:FindFirstChild(pair[1])
+            local b = char:FindFirstChild(pair[2])
+            if a and b and a:IsA("BasePart") and b:IsA("BasePart") then
+                local sa, oa = w2s(a.Position)
+                local sb, ob = w2s(b.Position)
+                if oa and ob then
+                    local ln = ESPX.use(e, ESPX.skKeys[i], "Line", alpha)
+                    if ln then
+                        ln.From = sa
+                        ln.To = sb
+                        ln.Color = skCol
                     end
                 end
             end
         end
     end
-end)
+    if isSelf then return true end
+
+    ESPX.chams(e, char, col)
+
+    local top, o1 = w2s(head.Position + Vector3.new(0, 0.9, 0))
+    local bot, o2 = w2s(root.Position - Vector3.new(0, 2.6, 0))
+    if not (o1 and o2) then
+        if cfg.ESP_Arrows then
+            local _, rootOn = w2s(root.Position)
+            if not rootOn then ESPX.arrow(e, c, vp, root.Position, col, alpha) end
+        end
+        return true
+    end
+
+    local h = math.abs(top.Y - bot.Y)
+    local w = math.max(h * 0.5, 4)
+    local cx = (top.X + bot.X) / 2
+    local x0, y0 = cx - w / 2, top.Y
+    local x1, y1 = x0 + w, y0 + h
+
+    if cfg.ESP_Box and cfg.ESP_Fill then
+        local f = ESPX.use(e, "fill", "Square", (cfg.ESP_FillAlpha / 100) * alpha)
+        if f then
+            f.Position = Vector2.new(x0, y0)
+            f.Size = Vector2.new(w, h)
+            f.Color = col
+        end
+    end
+
+    if cfg.ESP_Box then
+        if cfg.ESP_BoxStyle == 2 then
+            local pos, size = Vector2.new(x0, y0), Vector2.new(w, h)
+            local ol = ESPX.use(e, "boxol", "Square", 0.8 * alpha)
+            if ol then
+                ol.Position = pos
+                ol.Size = size
+            end
+            local b = ESPX.use(e, "box", "Square", alpha)
+            if b then
+                b.Position = pos
+                b.Size = size
+                b.Color = col
+            end
+        else
+            local L = math.clamp(w * 0.3, 4, 18)
+            local k = ESPX.cKeys
+            ESPX.seg(e, k[1], x0, y0, x0 + L, y0, col, alpha)
+            ESPX.seg(e, k[2], x0, y0, x0, y0 + L, col, alpha)
+            ESPX.seg(e, k[3], x1, y0, x1 - L, y0, col, alpha)
+            ESPX.seg(e, k[4], x1, y0, x1, y0 + L, col, alpha)
+            ESPX.seg(e, k[5], x0, y1, x0 + L, y1, col, alpha)
+            ESPX.seg(e, k[6], x0, y1, x0, y1 - L, col, alpha)
+            ESPX.seg(e, k[7], x1, y1, x1 - L, y1, col, alpha)
+            ESPX.seg(e, k[8], x1, y1, x1, y1 - L, col, alpha)
+        end
+    end
+
+    if cfg.ESP_Health then
+        local bx = x0 - 5
+        local bg = ESPX.use(e, "hpbg", "Line", 0.7 * alpha)
+        if bg then
+            bg.From = Vector2.new(bx, y0 - 1)
+            bg.To = Vector2.new(bx, y1 + 1)
+        end
+        local fg = ESPX.use(e, "hp", "Line", alpha)
+        if fg then
+            fg.From = Vector2.new(bx, y1)
+            fg.To = Vector2.new(bx, y1 - h * hpRatio)
+            fg.Color = Color3.fromHSV(hpRatio * 0.33, 1, 1)
+        end
+        if h > 50 and hpRatio < 0.999 then
+            local t = ESPX.use(e, "hptext", "Text", alpha)
+            if t then
+                t.Text = tostring(math.floor(hum.Health + 0.5))
+                t.Position = Vector2.new(bx - 12, y1 - h * hpRatio - 5)
+            end
+        end
+    end
+
+    if cfg.ESP_Name then
+        local t = ESPX.use(e, "name", "Text", alpha)
+        if t then
+            t.Text = plr.DisplayName
+            t.Position = Vector2.new(cx, y0 - 16)
+        end
+    end
+
+    local below = y1 + 2
+    if cfg.ESP_Dist then
+        local t = ESPX.use(e, "dist", "Text", alpha)
+        if t then
+            t.Text = "[" .. math.floor(distM) .. "m]"
+            t.Position = Vector2.new(cx, below)
+        end
+        below = below + 13
+    end
+
+    if cfg.ESP_Weapon then
+        local tool = char:FindFirstChildOfClass("Tool")
+        if tool then
+            local t = ESPX.use(e, "weapon", "Text", alpha)
+            if t then
+                t.Text = tool.Name
+                t.Position = Vector2.new(cx, below)
+            end
+        end
+    end
+
+    if cfg.ESP_Head then
+        local hs, hon = w2s(head.Position)
+        if hon then
+            local ring = ESPX.use(e, "head", "Circle", alpha)
+            if ring then
+                ring.Position = hs
+                ring.Radius = math.clamp(h * 0.07, 2, 12)
+                ring.Color = col
+            end
+        end
+    end
+
+    if cfg.ESP_Tracers then
+        local ln = ESPX.use(e, "tracer", "Line", 0.9 * alpha)
+        if ln then
+            ln.From = ESPX.tfrom
+            ln.To = Vector2.new(cx, y1)
+            ln.Color = col
+        end
+    end
+    return true
+end
+
+function ESPX.render()
+    ESPX.frame = ESPX.frame + 1
+    local frame = ESPX.frame
+    local c = cam()
+    local my = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local now = os.clock()
+    local vp = c and c.ViewportSize or Vector2.new(1920, 1080)
+
+    local origin = cfg.ESP_TracerOrigin
+    if origin == 2 then
+        ESPX.tfrom = vp / 2
+    elseif origin == 3 then
+        ESPX.tfrom = UserInputService:GetMouseLocation()
+    else
+        ESPX.tfrom = Vector2.new(vp.X / 2, vp.Y)
+    end
+
+    for plr, e in pairs(drawings) do
+        local active = false
+        if cfg.ESP and c and alive(plr) then
+            local char = plr.Character
+            local root = char:FindFirstChild("HumanoidRootPart")
+            local head = char:FindFirstChild("Head") or root
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if root and head and hum then
+                active = ESPX.player(plr, e, char, root, head, hum, c, my, vp, now)
+            end
+        end
+        -- hide whatever this player did not draw this frame
+        for key, d in pairs(e.o) do
+            if e.seen[key] ~= frame and d.Visible then d.Visible = false end
+        end
+        if not active and e.hl and e.hl.Enabled then e.hl.Enabled = false end
+    end
+end
+
+RunService.RenderStepped:Connect(ESPX.render)
 
 print("[RobLow] loaded — aimbot, ESP, spinbot, Tung Tung skin, kill sound, sky, silent aim, anti recoil (ui 2.0)")
