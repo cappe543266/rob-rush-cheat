@@ -478,6 +478,10 @@ local SKY = {
     List = {
         -- [asset id | source: Olivia's store link, Anime-sky | not yet confirmed loading in this file]
         { name = "Anime sky", id = 13107361022 },
+        -- [asset id | source: Olivia's store link, Galaxy-Nebula-Space-Sky | not yet confirmed loading in this file]
+        { name = "Galaxy Nebula", id = 18618101697 },
+        -- [asset id | source: Olivia's store link, CakeUp-Night-Sky-Galaxy-Planets | not yet confirmed loading in this file]
+        { name = "CakeUp Night Galaxy", id = 15983996673 },
         -- add more as { name = "...", id = 123 },
     },
     CycleKey = Enum.KeyCode.Y,
