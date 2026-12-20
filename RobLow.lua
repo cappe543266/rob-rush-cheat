@@ -18,7 +18,7 @@ local LocalPlayer = Players.LocalPlayer
 
 -- a second execution first tears the previous one down (connections, drawings, render steps, gui, skin, sky).
 -- one table on purpose: the file is close to Lua's 200-locals cap
-print("[RobLow] build 2.4-spacing starting")
+print("[RobLow] build 2.5-fov starting")
 local RL = {
     conns = {},
     env = (type(getgenv) == "function" and getgenv()) or shared,
@@ -53,6 +53,8 @@ local cfg = {
     RecoilV = 100,         -- percent of the vertical kick that gets cancelled
     RecoilH = 100,         -- percent of the horizontal kick that gets cancelled
     ZeroValues = true,     -- also zero recoil NumberValues and attributes on the equipped tool
+    FovChanger = false,    -- force the camera's FieldOfView to Fov every frame
+    Fov = 90,              -- degrees, 30-120 (Roblox's own default is 70)
     SpinSpeed = 18,
     AimAngle = 18,
     TargetVehicles = true, -- aimbot and silent aim also pick players who are seated in a vehicle
@@ -1038,6 +1040,30 @@ do
     end))
 end
 
+-- ===================== FOV CHANGER =====================
+-- sets the camera's FieldOfView in a render step that runs after the game's own camera scripts,
+-- so zooms and aim-down-sight FOV get overridden while it is on. the value the camera had before is put back when it is switched off.
+do
+    local orig = nil
+    local function restore()
+        local c = cam()
+        if orig and c then pcall(function() c.FieldOfView = orig end) end
+        orig = nil
+    end
+    RL.fovRestore = restore
+    pcall(function() RunService:UnbindFromRenderStep("RobLowFov") end)
+    RunService:BindToRenderStep("RobLowFov", 3001, function()
+        local c = cam()
+        if not c then return end
+        if cfg.FovChanger then
+            if orig == nil then orig = c.FieldOfView end
+            if c.FieldOfView ~= cfg.Fov then c.FieldOfView = cfg.Fov end
+        elseif orig ~= nil then
+            restore()
+        end
+    end)
+end
+
 -- ===================== ESP =====================
 -- every Drawing is created the first time a feature needs it, so a player costs nothing for what is switched off.
 -- helpers live in one table: this file is close to Lua's 200-locals cap
@@ -1223,6 +1249,7 @@ local LIMITS = {
     ESP_TracerOrigin = { 1, 3 },
     ESP_ColorMode    = { 1, 5 },
     SkinIndex        = { 1, 99 },
+    Fov              = { 30, 120 },
 }
 
 local CFG_DIR = "RobLow"
@@ -3019,6 +3046,14 @@ do
         function() return cfg.SkelMax end,
         function(v) cfg.SkelMax = v end, " studs")
 
+    local fv = addCard(pVis.right, "FOV Changer", {
+        get = function() return cfg.FovChanger end,
+        set = function(v) cfg.FovChanger = v end,
+    })
+    addSlider(fv, "Field of view", 30, 120, 1,
+        function() return cfg.Fov end,
+        function(v) cfg.Fov = v end, "°")
+
     local k = addCard(pVis.right, "Skin and Sound")
     addStatus(k, "Skin", function()
         local e = SKINX.list[cfg.SkinIndex]
@@ -3496,7 +3531,7 @@ do
             end)
             local pingMs = (ok and type(ping) == "number") and math.floor(ping + 0.5) or 0
             local line = fps .. " fps  ·  " .. pingMs .. " ms"
-            footR.Text = "v2.4  ·  " .. line
+            footR.Text = "v2.5  ·  " .. line
             wmLabel.Text = "RobLow  |  " .. line .. "  |  " .. #Players:GetPlayers() .. " players"
         end
         if menuOpen then
@@ -3847,6 +3882,8 @@ RL.env.RobLowUnload = function()
     RL.conns = {}
     pcall(function() RunService:UnbindFromRenderStep("RobLowAim") end)
     pcall(function() RunService:UnbindFromRenderStep("RobLowRecoil") end)
+    pcall(function() RunService:UnbindFromRenderStep("RobLowFov") end)
+    if RL.fovRestore then pcall(RL.fovRestore) end
     -- the silent aim hooks cannot be removed, so they are starved: no target means they pass everything through
     sTargetPos = nil
     sTargetPart = nil
