@@ -18,7 +18,7 @@ local LocalPlayer = Players.LocalPlayer
 
 -- a second execution first tears the previous one down (connections, drawings, render steps, gui, skin, sky).
 -- one table on purpose: the file is close to Lua's 200-locals cap
-print("[RobLow] build 2.3-style starting")
+print("[RobLow] build 2.4-spacing starting")
 local RL = {
     conns = {},
     env = (type(getgenv) == "function" and getgenv()) or shared,
@@ -2189,7 +2189,7 @@ local function addCard(col, titleText, master)
     lay.Parent = frame
 
     local head = Instance.new("TextButton")
-    head.Size = UDim2.new(1, 0, 0, 40)
+    head.Size = UDim2.new(1, 0, 0, 46)
     head.BackgroundTransparency = 1
     head.Text = ""
     head.AutoButtonColor = false
@@ -2199,7 +2199,7 @@ local function addCard(col, titleText, master)
     local t = mkLabel(head, string.upper(titleText), 11, Enum.Font.GothamBold, COL.text)
     t.Size = UDim2.new(0, 0, 0, 16)
     t.AutomaticSize = Enum.AutomaticSize.X
-    t.Position = UDim2.new(0, 14, 0, 12)
+    t.Position = UDim2.new(0, 14, 0, 15)
     t.TextTruncate = Enum.TextTruncate.None
     local ul = mkFrame(t, UDim2.new(1, 0, 0, 2), UDim2.new(0, 0, 1, 3), COL.accent)
     corner(ul, 1)
@@ -2228,11 +2228,11 @@ local function addCard(col, titleText, master)
     local pad = Instance.new("UIPadding")
     pad.PaddingLeft = UDim.new(0, 6)
     pad.PaddingRight = UDim.new(0, 6)
-    pad.PaddingTop = UDim.new(0, 2)
-    pad.PaddingBottom = UDim.new(0, 10)
+    pad.PaddingTop = UDim.new(0, 8)
+    pad.PaddingBottom = UDim.new(0, 12)
     pad.Parent = body
     local blay = Instance.new("UIListLayout")
-    blay.Padding = UDim.new(0, 6)
+    blay.Padding = UDim.new(0, 10)
     blay.SortOrder = Enum.SortOrder.LayoutOrder
     blay.Parent = body
 
@@ -2667,7 +2667,7 @@ end
 -- read-only status line: fn returns text, color
 local function addStatus(card, text, fn)
     local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 26)
+    row.Size = UDim2.new(1, 0, 0, 30)
     row.BackgroundTransparency = 1
     row.Parent = card.body
 
@@ -3496,7 +3496,7 @@ do
             end)
             local pingMs = (ok and type(ping) == "number") and math.floor(ping + 0.5) or 0
             local line = fps .. " fps  ·  " .. pingMs .. " ms"
-            footR.Text = "v2.3  ·  " .. line
+            footR.Text = "v2.4  ·  " .. line
             wmLabel.Text = "RobLow  |  " .. line .. "  |  " .. #Players:GetPlayers() .. " players"
         end
         if menuOpen then
