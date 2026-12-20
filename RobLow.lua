@@ -16,18 +16,34 @@ local ContentProvider = game:GetService("ContentProvider")
 local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 
+-- a second execution first tears the previous one down (connections, drawings, render steps, gui, skin, sky).
+-- one table on purpose: the file is close to Lua's 200-locals cap
+print("[RobLow] build 2.3-style starting")
+local RL = {
+    conns = {},
+    env = (type(getgenv) == "function" and getgenv()) or shared,
+}
+function RL.track(c)
+    RL.conns[#RL.conns + 1] = c
+    return c
+end
+if RL.env.RobLowUnload then
+    local okU, errU = pcall(RL.env.RobLowUnload)
+    print("[RobLow] previous run unloaded: " .. tostring(okU) .. (okU and "" or (" (" .. tostring(errU) .. ")")))
+end
+
 local cfg = {
-    Aimbot = true,
-    ESP = true,
+    Aimbot = false,
+    ESP = false,
     ESP_Box = true,
     ESP_Name = true,
     ESP_Dist = true,
     ESP_Skel = true,
     Spinbot = false,
-    TungTung = true,       -- a skin is worn; set by the skin changer, not a menu switch anymore
-    SkinIndex = 3,         -- entry in SKINX.list (1 = original skin, 3 = Tung Tung Sahur)
-    KillSound = true,
-    CustomSky = true,
+    TungTung = false,      -- a skin is worn; set by the skin changer, not a menu switch anymore
+    SkinIndex = 1,         -- entry in SKINX.list (1 = original skin, 3 = Tung Tung Sahur)
+    KillSound = false,
+    CustomSky = false,
     SilentAim = false,
     SilentShowFOV = true,
     SilentVisible = false, -- require a clear line from camera to target
@@ -102,16 +118,18 @@ local BONES = {
 }
 
 local COL = {
-    bg          = Color3.fromRGB(12, 13, 17),
-    sidebar     = Color3.fromRGB(9, 10, 13),
-    card        = Color3.fromRGB(20, 21, 27),
-    cardHi      = Color3.fromRGB(30, 32, 40),
-    field       = Color3.fromRGB(14, 15, 19),
-    border      = Color3.fromRGB(38, 40, 48),
+    bg          = Color3.fromRGB(12, 15, 23),
+    header      = Color3.fromRGB(14, 17, 26),
+    sidebar     = Color3.fromRGB(10, 12, 19),
+    card        = Color3.fromRGB(17, 21, 32),
+    cardHi      = Color3.fromRGB(25, 30, 44),
+    field       = Color3.fromRGB(12, 15, 23),
+    border      = Color3.fromRGB(32, 37, 52),
     accent      = Color3.fromRGB(80, 139, 252),   -- sampled from the RL logo (75th pct value of opaque pixels)
-    text        = Color3.fromRGB(235, 236, 240),
-    dim         = Color3.fromRGB(135, 139, 150),
-    switchOff   = Color3.fromRGB(46, 48, 57),
+    text        = Color3.fromRGB(236, 238, 244),
+    dim         = Color3.fromRGB(142, 148, 166),
+    switchOff   = Color3.fromRGB(38, 43, 58),
+    knobOff     = Color3.fromRGB(98, 104, 122),
     ok          = Color3.fromRGB(80, 220, 120),
     bad         = Color3.fromRGB(255, 80, 90),
     warn        = Color3.fromRGB(255, 180, 50),
@@ -373,13 +391,13 @@ local function tungApply()
     tungSkin = model
     tlog("placed, bbox size " .. tostring(bsize))
 
-    tungPin = RunService.RenderStepped:Connect(function()
+    tungPin = RL.track(RunService.RenderStepped:Connect(function()
         local c = LocalPlayer.Character
         local r = c and c:FindFirstChild("HumanoidRootPart")
         if r and tungSkin and tungSkin.Parent and tungRel then
             tungSkin:PivotTo(r.CFrame * tungRel)
         end
-    end)
+    end))
 end
 
 -- re-asserted every frame: the game and late-loading accessories undo a one-shot hide
@@ -394,12 +412,12 @@ local function tungHide()
         end
     end
 end
-RunService.RenderStepped:Connect(tungHide)
+RL.track(RunService.RenderStepped:Connect(tungHide))
 
-LocalPlayer.CharacterAdded:Connect(function()
+RL.track(LocalPlayer.CharacterAdded:Connect(function()
     task.wait(0.5)
     tungApply()
-end)
+end))
 if LocalPlayer.Character then task.spawn(tungApply) end
 
 function SKINX.select(i)
@@ -510,20 +528,20 @@ local function killWatch(plr)
     local function hook(char)
         local hum = char:WaitForChild("Humanoid", 5)
         if not hum then return end
-        hum.Died:Connect(function()
+        RL.track(hum.Died:Connect(function()
             if not cfg.KillSound then return end
             local tag = hum:FindFirstChild("creator")
             local byTag = tag ~= nil and tag.Value == LocalPlayer
             local byAim = lastLockPlr == plr and (os.clock() - lastLockTime) <= KILL.AimGrace
             if byTag or byAim then killPlay() end
-        end)
+        end))
     end
     if plr.Character then task.spawn(hook, plr.Character) end
-    plr.CharacterAdded:Connect(hook)
+    RL.track(plr.CharacterAdded:Connect(hook))
 end
 
 for _, p in ipairs(Players:GetPlayers()) do killWatch(p) end
-Players.PlayerAdded:Connect(killWatch)
+RL.track(Players.PlayerAdded:Connect(killWatch))
 
 -- ===================== SKY CHANGER (client-side) =====================
 local SKY = {
@@ -682,19 +700,19 @@ local function skyGuard()
     if skyInst then skyStashOthers() end
 end
 
-Lighting.ChildAdded:Connect(function(c)
+RL.track(Lighting.ChildAdded:Connect(function(c)
     if not cfg.CustomSky then return end
     if skyInst and c:IsA("Sky") and c ~= skyInst then
         task.defer(skyGuard)
     end
-end)
+end))
 
-RunService.Heartbeat:Connect(function()
+RL.track(RunService.Heartbeat:Connect(function()
     local now = os.clock()
     if now - skyLastCheck < SKY.Recheck then return end
     skyLastCheck = now
     skyGuard()
-end)
+end))
 
 task.spawn(skyApply)
 
@@ -860,7 +878,7 @@ local function silentInstall()
 end
 silentInstall()
 
-RunService.RenderStepped:Connect(function()
+RL.track(RunService.RenderStepped:Connect(function()
     local c = cam()
     sCam = c
     local part, pos = silentPick(c)
@@ -876,7 +894,7 @@ RunService.RenderStepped:Connect(function()
             fovCircle.Visible = false
         end
     end
-end)
+end))
 
 -- ===================== ANTI RECOIL + RECOIL VALUES =====================
 -- both routes live in a do-block: only weaponRefresh and weaponCount leave it (200-locals cap)
@@ -1012,12 +1030,12 @@ do
         return n
     end
 
-    RunService.Heartbeat:Connect(function()
+    RL.track(RunService.Heartbeat:Connect(function()
         local now = os.clock()
         if now - weaponLastScan < WEAPON.ScanEvery then return end
         weaponLastScan = now
         pcall(weaponScan)
-    end)
+    end))
 end
 
 -- ===================== ESP =====================
@@ -1147,33 +1165,33 @@ local function closest()
 end
 
 ensure(LocalPlayer)
-LocalPlayer.CharacterAdded:Connect(function()
+RL.track(LocalPlayer.CharacterAdded:Connect(function()
     task.wait(0.3)
     clearPlr(LocalPlayer)
     ensure(LocalPlayer)
-end)
+end))
 
 for _, p in ipairs(Players:GetPlayers()) do
     if p ~= LocalPlayer then
         ensure(p)
-        p.CharacterAdded:Connect(function()
+        RL.track(p.CharacterAdded:Connect(function()
             task.wait(0.3)
             clearPlr(p)
             ensure(p)
-        end)
+        end))
     end
 end
-Players.PlayerAdded:Connect(function(p)
+RL.track(Players.PlayerAdded:Connect(function(p)
     ensure(p)
-    p.CharacterAdded:Connect(function()
+    RL.track(p.CharacterAdded:Connect(function()
         task.wait(0.3)
         clearPlr(p)
         ensure(p)
-    end)
-end)
-Players.PlayerRemoving:Connect(function(p)
+    end))
+end))
+RL.track(Players.PlayerRemoving:Connect(function(p)
     clearPlr(p)
-end)
+end))
 
 -- ===================== UI 2.0 =====================
 local HttpService = game:GetService("HttpService")
@@ -1182,7 +1200,7 @@ local Stats = game:GetService("Stats")
 local uiCfg = {
     MenuKey = Enum.KeyCode.RightShift,
     Notify = true,
-    Watermark = true,
+    Watermark = false,
     Rainbow = false,
     Scale = 1,
 }
@@ -1699,7 +1717,7 @@ local holder = Instance.new("Frame")
 holder.Name = "Holder"
 holder.AnchorPoint = Vector2.new(0.5, 0.5)
 holder.Position = UDim2.new(0.5, 0, 0.5, 0)
-holder.Size = UDim2.new(0, 800, 0, 520)
+holder.Size = UDim2.new(0, 760, 0, 500)
 holder.BackgroundTransparency = 1
 holder.Parent = gui
 
@@ -1720,161 +1738,158 @@ main.BackgroundColor3 = COL.bg
 main.BorderSizePixel = 0
 main.GroupTransparency = 1
 main.Parent = holder
-corner(main, 12)
+corner(main, 10)
 
 local animScale = Instance.new("UIScale")
 animScale.Scale = 0.92
 animScale.Parent = main
 
--- sidebar
-local sidebar = mkFrame(main, UDim2.new(0, 156, 1, 0), nil, COL.sidebar)
-mkFrame(sidebar, UDim2.new(0, 1, 1, 0), UDim2.new(1, -1, 0, 0), COL.border)
-
+-- header: logo + wordmark on the left, search, stats and minimize on the right
+local dragArea, searchBox, searchStroke, closeBtn, footR
 do
--- text monogram shows until (and unless) the image loads
-local logoFallback = mkLabel(sidebar, "RL", 22, Enum.Font.GothamBlack, Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
-logoFallback.Size = UDim2.new(0, 44, 0, 44)
-logoFallback.Position = UDim2.new(0, 12, 0, 12)
-gradient(logoFallback, 0)
+    local header = mkFrame(main, UDim2.new(1, 0, 0, 48), nil, COL.header)
+    mkFrame(header, UDim2.new(1, 0, 0, 1), UDim2.new(0, 0, 1, -1), COL.border)
 
-local logoImg = Instance.new("ImageLabel")
-logoImg.Name = "Logo"
-logoImg.Size = UDim2.new(0, 44, 0, 44)
-logoImg.Position = UDim2.new(0, 12, 0, 12)
-logoImg.BackgroundTransparency = 1
-logoImg.ScaleType = Enum.ScaleType.Fit
-logoImg.Image = ""
-logoImg.Visible = false
-logoImg.Parent = sidebar
+    dragArea = mkFrame(header, UDim2.new(0, 224, 1, 0), nil, COL.header, 1)
 
-local logo = mkLabel(sidebar, "ROBLOW", 17, Enum.Font.GothamBlack, Color3.new(1, 1, 1))
-logo.Size = UDim2.new(1, -66, 0, 22)
-logo.Position = UDim2.new(0, 62, 0, 15)
-gradient(logo, 0)
+    -- text monogram shows until (and unless) the image loads
+    local logoFallback = mkLabel(dragArea, "RL", 18, Enum.Font.GothamBlack, Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
+    logoFallback.Size = UDim2.new(0, 32, 0, 32)
+    logoFallback.Position = UDim2.new(0, 14, 0.5, -16)
+    gradient(logoFallback, 0)
 
-local logoSub = mkLabel(sidebar, "client suite  ·  ui 2.0", 10, Enum.Font.GothamMedium, COL.dim)
-logoSub.Size = UDim2.new(1, -66, 0, 14)
-logoSub.Position = UDim2.new(0, 63, 0, 37)
+    local logoImg = Instance.new("ImageLabel")
+    logoImg.Name = "Logo"
+    logoImg.Size = UDim2.new(0, 32, 0, 32)
+    logoImg.Position = UDim2.new(0, 14, 0.5, -16)
+    logoImg.BackgroundTransparency = 1
+    logoImg.ScaleType = Enum.ScaleType.Fit
+    logoImg.Image = ""
+    logoImg.Visible = false
+    logoImg.Parent = dragArea
+    task.spawn(installLogo, logoImg, logoFallback)
 
-task.spawn(installLogo, logoImg, logoFallback)
+    local title = mkLabel(dragArea, "", 18, Enum.Font.GothamBold, COL.text)
+    title.RichText = true
+    title.TextTruncate = Enum.TextTruncate.None
+    title.Size = UDim2.new(1, -60, 1, 0)
+    title.Position = UDim2.new(0, 54, 0, 0)
+    onAccent(function()
+        title.Text = 'Rob<font color="#' .. COL.accent:ToHex() .. '">Low</font>'
+    end)
 
-local menuCap = mkLabel(sidebar, "MENU", 10, Enum.Font.GothamBold, COL.dim)
-menuCap.Size = UDim2.new(1, -24, 0, 14)
-menuCap.Position = UDim2.new(0, 17, 0, 74)
+    searchBox = Instance.new("TextBox")
+    searchBox.Size = UDim2.new(0, 190, 0, 28)
+    searchBox.Position = UDim2.new(0, 236, 0.5, -14)
+    searchBox.BackgroundColor3 = COL.field
+    searchBox.BorderSizePixel = 0
+    searchBox.Text = ""
+    searchBox.PlaceholderText = "Search features"
+    searchBox.PlaceholderColor3 = COL.dim
+    searchBox.TextColor3 = COL.text
+    searchBox.TextSize = 12
+    searchBox.Font = Enum.Font.GothamMedium
+    searchBox.TextXAlignment = Enum.TextXAlignment.Left
+    searchBox.ClearTextOnFocus = false
+    searchBox.Parent = header
+    corner(searchBox, 7)
+    searchStroke = stroke(searchBox)
+    do
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0, 12)
+        pad.PaddingRight = UDim.new(0, 12)
+        pad.Parent = searchBox
+    end
+    searchBox.Focused:Connect(function()
+        tween(searchStroke, TI.FAST, { Color = COL.accent })
+    end)
+    searchBox.FocusLost:Connect(function()
+        tween(searchStroke, TI.FAST, { Color = COL.border })
+    end)
+
+    footR = mkLabel(header, "", 12, Enum.Font.GothamMedium, COL.dim, Enum.TextXAlignment.Right)
+    footR.Size = UDim2.new(0, 240, 1, 0)
+    footR.Position = UDim2.new(1, -296, 0, 0)
+
+    closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 30, 0, 28)
+    closeBtn.Position = UDim2.new(1, -46, 0.5, -14)
+    closeBtn.BackgroundColor3 = COL.field
+    closeBtn.BorderSizePixel = 0
+    closeBtn.AutoButtonColor = false
+    closeBtn.Text = "–"
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 16
+    closeBtn.TextColor3 = COL.text
+    closeBtn.Parent = header
+    corner(closeBtn, 7)
+    stroke(closeBtn)
+    closeBtn.MouseEnter:Connect(function()
+        tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.cardHi })
+    end)
+    closeBtn.MouseLeave:Connect(function()
+        tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.field })
+    end)
+
+    local topLine = mkFrame(main, UDim2.new(1, 0, 0, 2), nil, Color3.new(1, 1, 1))
+    topLine.ZIndex = 6
+    gradient(topLine, 0)
 end
 
-local tabPill = mkFrame(sidebar, UDim2.new(0, 3, 0, 22), UDim2.new(0, 0, 0, 100), COL.accent)
+-- sidebar: icon + label per tab, accent bar on the active one
+local sidebar = mkFrame(main, UDim2.new(0, 150, 1, -48), UDim2.new(0, 0, 0, 48), COL.bg, 1)
+mkFrame(sidebar, UDim2.new(0, 1, 1, 0), UDim2.new(1, -1, 0, 0), COL.border)
+
+local tabPill = mkFrame(sidebar, UDim2.new(0, 3, 0, 18), UDim2.new(0, 0, 0, 24), COL.accent)
 corner(tabPill, 2)
 gradient(tabPill, 90)
 
+local footL = mkLabel(sidebar, "", 10, Enum.Font.GothamMedium, COL.dim)
+footL.Size = UDim2.new(1, -28, 0, 44)
+footL.Position = UDim2.new(0, 14, 1, -118)
+footL.TextWrapped = true
+footL.TextTruncate = Enum.TextTruncate.None
+footL.TextYAlignment = Enum.TextYAlignment.Bottom
+
 do
-local userCard = mkFrame(sidebar, UDim2.new(1, -16, 0, 52), UDim2.new(0, 8, 1, -60), COL.card)
-corner(userCard, 10)
-stroke(userCard)
+    local userCard = mkFrame(sidebar, UDim2.new(1, -16, 0, 52), UDim2.new(0, 8, 1, -60), COL.card)
+    corner(userCard, 10)
+    stroke(userCard)
 
-local avatar = Instance.new("ImageLabel")
-avatar.Size = UDim2.new(0, 34, 0, 34)
-avatar.Position = UDim2.new(0, 9, 0.5, -17)
-avatar.BackgroundColor3 = COL.field
-avatar.BorderSizePixel = 0
-avatar.Image = ""
-avatar.Parent = userCard
-corner(avatar, 99)
+    local avatar = Instance.new("ImageLabel")
+    avatar.Size = UDim2.new(0, 34, 0, 34)
+    avatar.Position = UDim2.new(0, 9, 0.5, -17)
+    avatar.BackgroundColor3 = COL.field
+    avatar.BorderSizePixel = 0
+    avatar.Image = ""
+    avatar.Parent = userCard
+    corner(avatar, 99)
 
-local userName = mkLabel(userCard, LocalPlayer.DisplayName, 12, Enum.Font.GothamBold, COL.text)
-userName.Size = UDim2.new(1, -58, 0, 16)
-userName.Position = UDim2.new(0, 52, 0, 10)
-local userSub = mkLabel(userCard, "@" .. LocalPlayer.Name, 10, Enum.Font.GothamMedium, COL.dim)
-userSub.Size = UDim2.new(1, -58, 0, 14)
-userSub.Position = UDim2.new(0, 52, 0, 27)
+    local userName = mkLabel(userCard, LocalPlayer.DisplayName, 12, Enum.Font.GothamBold, COL.text)
+    userName.Size = UDim2.new(1, -58, 0, 16)
+    userName.Position = UDim2.new(0, 52, 0, 10)
+    local userSub = mkLabel(userCard, "@" .. LocalPlayer.Name, 10, Enum.Font.GothamMedium, COL.dim)
+    userSub.Size = UDim2.new(1, -58, 0, 14)
+    userSub.Position = UDim2.new(0, 52, 0, 27)
 
-task.spawn(function()
-    local ok, content = pcall(function()
-        return (Players:GetUserThumbnailAsync(LocalPlayer.UserId,
-            Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48))
+    task.spawn(function()
+        local ok, content = pcall(function()
+            return (Players:GetUserThumbnailAsync(LocalPlayer.UserId,
+                Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48))
+        end)
+        if ok and content then avatar.Image = content end
     end)
-    if ok and content then avatar.Image = content end
-end)
 end
 
--- content area
-local content = mkFrame(main, UDim2.new(1, -156, 1, 0), UDim2.new(0, 156, 0, 0), COL.bg, 1)
-
-local header = mkFrame(content, UDim2.new(1, 0, 0, 62), nil, COL.bg, 1)
-mkFrame(header, UDim2.new(1, -24, 0, 1), UDim2.new(0, 12, 1, -1), COL.border)
-
-local dragArea = mkFrame(header, UDim2.new(1, -258, 1, 0), nil, COL.bg, 1)
-local headTitle = mkLabel(dragArea, "Combat", 20, Enum.Font.GothamBold, COL.text)
-headTitle.Size = UDim2.new(1, -20, 0, 26)
-headTitle.Position = UDim2.new(0, 20, 0, 10)
-local headSub = mkLabel(dragArea, "", 11, Enum.Font.GothamMedium, COL.dim)
-headSub.Size = UDim2.new(1, -20, 0, 14)
-headSub.Position = UDim2.new(0, 20, 0, 38)
-
-local searchBox = Instance.new("TextBox")
-searchBox.Size = UDim2.new(0, 190, 0, 30)
-searchBox.Position = UDim2.new(1, -242, 0.5, -15)
-searchBox.BackgroundColor3 = COL.field
-searchBox.BorderSizePixel = 0
-searchBox.Text = ""
-searchBox.PlaceholderText = "Search features"
-searchBox.PlaceholderColor3 = COL.dim
-searchBox.TextColor3 = COL.text
-searchBox.TextSize = 12
-searchBox.Font = Enum.Font.GothamMedium
-searchBox.TextXAlignment = Enum.TextXAlignment.Left
-searchBox.ClearTextOnFocus = false
-searchBox.Parent = header
-corner(searchBox, 8)
-local searchStroke = stroke(searchBox)
-do
-    local pad = Instance.new("UIPadding")
-    pad.PaddingLeft = UDim.new(0, 12)
-    pad.PaddingRight = UDim.new(0, 12)
-    pad.Parent = searchBox
-end
-searchBox.Focused:Connect(function()
-    tween(searchStroke, TI.FAST, { Color = COL.accent })
-end)
-searchBox.FocusLost:Connect(function()
-    tween(searchStroke, TI.FAST, { Color = COL.border })
-end)
-
-local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 30, 0, 30)
-closeBtn.Position = UDim2.new(1, -44, 0.5, -15)
-closeBtn.BackgroundColor3 = COL.field
-closeBtn.BorderSizePixel = 0
-closeBtn.AutoButtonColor = false
-closeBtn.Text = "X"
-closeBtn.Font = Enum.Font.GothamBold
-closeBtn.TextSize = 12
-closeBtn.TextColor3 = COL.dim
-closeBtn.Parent = header
-corner(closeBtn, 8)
-stroke(closeBtn)
-closeBtn.MouseEnter:Connect(function()
-    tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.bad, TextColor3 = Color3.new(1, 1, 1) })
-end)
-closeBtn.MouseLeave:Connect(function()
-    tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.field, TextColor3 = COL.dim })
-end)
-
-local pagesHolder = mkFrame(content, UDim2.new(1, 0, 1, -92), UDim2.new(0, 0, 0, 62), COL.bg, 1)
+local pagesHolder = mkFrame(main, UDim2.new(1, -150, 1, -48), UDim2.new(0, 150, 0, 48), COL.bg, 1)
 pagesHolder.ClipsDescendants = true
 
-local footer = mkFrame(content, UDim2.new(1, 0, 0, 30), UDim2.new(0, 0, 1, -30), COL.sidebar)
-mkFrame(footer, UDim2.new(1, 0, 0, 1), nil, COL.border)
-local footL = mkLabel(footer, "", 11, Enum.Font.GothamMedium, COL.dim)
-footL.Size = UDim2.new(0.65, 0, 1, 0)
-footL.Position = UDim2.new(0, 16, 0, 0)
-local footR = mkLabel(footer, "", 11, Enum.Font.GothamBold, COL.dim, Enum.TextXAlignment.Right)
-footR.Size = UDim2.new(0.35, -16, 1, 0)
-footR.Position = UDim2.new(0.65, 0, 0, 0)
-
 -- animated gradient border, on top of everything
-local borderFrame, borderStroke = insetBorder(main, 11, Color3.new(1, 1, 1), 1.5)
-local borderGrad = gradient(borderStroke, 0)
+local borderGrad
+do
+    local _, bs = insetBorder(main, 9, Color3.new(1, 1, 1), 1.5)
+    borderGrad = gradient(bs, 0)
+end
 
 -- ---- toasts ----
 local toastHost = Instance.new("Frame")
@@ -1983,12 +1998,9 @@ local function selectTab(name)
         p.frame.Visible = on
         tween(p.btn, TI.FAST, { BackgroundTransparency = on and 0 or 1 })
         tween(p.lab, TI.FAST, { TextColor3 = on and COL.text or COL.dim })
-        tween(p.ico, TI.FAST, { BackgroundColor3 = on and COL.cardHi or COL.field })
-        p.icoL.TextColor3 = on and COL.accent or COL.dim
+        p.setIcon(on and COL.accent or COL.dim)
         if on then
-            tween(tabPill, TI.MED, { Position = UDim2.new(0, 0, 0, p.y + 8) })
-            headTitle.Text = n
-            headSub.Text = p.sub
+            tween(tabPill, TI.MED, { Position = UDim2.new(0, 0, 0, p.y + 10) })
             if prev ~= name then
                 p.frame.Position = UDim2.new(0, 0, 0, 14)
                 tween(p.frame, TI.MED, { Position = UDim2.new(0, 0, 0, 0) })
@@ -1997,15 +2009,61 @@ local function selectTab(name)
     end
 end
 
-local function addTab(name, sub)
+-- 18x18 line icon drawn from frames; returns a function that recolors it
+local function mkIcon(parent, kind)
+    local box = Instance.new("Frame")
+    box.Size = UDim2.new(0, 18, 0, 18)
+    box.Position = UDim2.new(0, 12, 0.5, -9)
+    box.BackgroundTransparency = 1
+    box.Parent = parent
+    local fills, strokes = {}, {}
+    local function fill(x, y, w, h, r)
+        local f = mkFrame(box, UDim2.new(0, w, 0, h), UDim2.new(0, x, 0, y), COL.dim)
+        if r then corner(f, r) end
+        fills[#fills + 1] = f
+    end
+    local function ring(x, y, w, h, r, th)
+        local f = mkFrame(box, UDim2.new(0, w, 0, h), UDim2.new(0, x, 0, y), COL.dim, 1)
+        corner(f, r)
+        strokes[#strokes + 1] = stroke(f, COL.dim, th)
+    end
+    if kind == "combat" then
+        ring(3, 3, 12, 12, 6, 1.5)
+        fill(8.25, 0, 1.5, 4)
+        fill(8.25, 14, 1.5, 4)
+        fill(0, 8.25, 4, 1.5)
+        fill(14, 8.25, 4, 1.5)
+        fill(8, 8, 2, 2, 1)
+    elseif kind == "eye" then
+        ring(0, 4, 18, 10, 5, 1.5)
+        fill(6.5, 6.5, 5, 5, 3)
+    elseif kind == "globe" then
+        ring(1, 1, 16, 16, 8, 1.5)
+        ring(5, 1, 8, 16, 4, 1.5)
+        fill(1, 8.25, 16, 1.5)
+    else
+        fill(0, 3, 18, 1.5)
+        fill(0, 8.25, 18, 1.5)
+        fill(0, 13.5, 18, 1.5)
+        fill(2, 1.25, 5, 5, 3)
+        fill(10, 6.5, 5, 5, 3)
+        fill(5, 11.75, 5, 5, 3)
+    end
+    return function(c)
+        for _, f in ipairs(fills) do f.BackgroundColor3 = c end
+        for _, st in ipairs(strokes) do st.Color = c end
+    end
+end
+
+local function addTab(name, sub, kind)
     local idx = #tabOrder + 1
     tabOrder[idx] = name
-    local y = 94 + (idx - 1) * 44
+    local y = 14 + (idx - 1) * 42
 
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -16, 0, 38)
-    btn.Position = UDim2.new(0, 8, 0, y)
-    btn.BackgroundColor3 = COL.card
+    btn.Size = UDim2.new(1, -20, 0, 38)
+    btn.Position = UDim2.new(0, 10, 0, y)
+    btn.BackgroundColor3 = COL.cardHi
     btn.BackgroundTransparency = 1
     btn.BorderSizePixel = 0
     btn.AutoButtonColor = false
@@ -2013,12 +2071,9 @@ local function addTab(name, sub)
     btn.Parent = sidebar
     corner(btn, 8)
 
-    local ico = mkFrame(btn, UDim2.new(0, 24, 0, 24), UDim2.new(0, 8, 0.5, -12), COL.field)
-    corner(ico, 6)
-    local icoL = mkLabel(ico, string.sub(name, 1, 1), 12, Enum.Font.GothamBold, COL.dim, Enum.TextXAlignment.Center)
-
+    local setIcon = mkIcon(btn, kind)
     local lab = mkLabel(btn, name, 13, Enum.Font.GothamMedium, COL.dim)
-    lab.Size = UDim2.new(1, -48, 1, 0)
+    lab.Size = UDim2.new(1, -46, 1, 0)
     lab.Position = UDim2.new(0, 42, 0, 0)
 
     local sf = Instance.new("ScrollingFrame")
@@ -2033,8 +2088,8 @@ local function addTab(name, sub)
     sf.Parent = pagesHolder
     onAccent(function() sf.ScrollBarImageColor3 = COL.accent end)
     local pad = Instance.new("UIPadding")
-    pad.PaddingLeft = UDim.new(0, 16)
-    pad.PaddingRight = UDim.new(0, 18)
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.PaddingRight = UDim.new(0, 14)
     pad.PaddingTop = UDim.new(0, 12)
     pad.PaddingBottom = UDim.new(0, 14)
     pad.Parent = sf
@@ -2047,14 +2102,14 @@ local function addTab(name, sub)
         col.BackgroundTransparency = 1
         col.Parent = sf
         local lay = Instance.new("UIListLayout")
-        lay.Padding = UDim.new(0, 12)
+        lay.Padding = UDim.new(0, 10)
         lay.SortOrder = Enum.SortOrder.LayoutOrder
         lay.Parent = col
         return col
     end
 
     local entry = {
-        frame = sf, btn = btn, lab = lab, ico = ico, icoL = icoL,
+        frame = sf, btn = btn, lab = lab, setIcon = setIcon,
         y = y, sub = sub or "",
         left = column(0, 0),
         right = column(0.5, 6),
@@ -2063,7 +2118,7 @@ local function addTab(name, sub)
 
     btn.MouseButton1Click:Connect(function() selectTab(name) end)
     btn.MouseEnter:Connect(function()
-        if activeTab ~= name then tween(btn, TI.FAST, { BackgroundTransparency = 0.6 }) end
+        if activeTab ~= name then tween(btn, TI.FAST, { BackgroundTransparency = 0.7 }) end
     end)
     btn.MouseLeave:Connect(function()
         if activeTab ~= name then tween(btn, TI.FAST, { BackgroundTransparency = 1 }) end
@@ -2073,17 +2128,60 @@ end
 
 onAccent(function()
     local p = activeTab and pages[activeTab]
-    if p then p.icoL.TextColor3 = COL.accent end
+    if p then p.setIcon(COL.accent) end
 end)
 
-local function addCard(col, titleText)
+-- 40x20 switch. set(v) runs on every flip, onFlip(v) after it. returns { track, render, flip, click }
+local function mkSwitch(parent, pos, get, set, onFlip)
+    local track = Instance.new("TextButton")
+    track.Size = UDim2.new(0, 40, 0, 20)
+    track.Position = pos
+    track.BackgroundColor3 = COL.switchOff
+    track.BorderSizePixel = 0
+    track.AutoButtonColor = false
+    track.Text = ""
+    track.Parent = parent
+    corner(track, 10)
+    local knob = mkFrame(track, UDim2.new(0, 14, 0, 14), UDim2.new(0, 3, 0.5, -7), COL.knobOff)
+    corner(knob, 7)
+
+    local sw = { track = track }
+    function sw.render()
+        local on = get()
+        tween(track, TI.FAST, { BackgroundColor3 = on and COL.accent or COL.switchOff })
+        tween(knob, TI.FAST, {
+            Position = on and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
+            BackgroundColor3 = on and Color3.new(1, 1, 1) or COL.knobOff,
+        })
+    end
+    function sw.flip()
+        local v = not get()
+        set(v)
+        sw.render()
+        return v
+    end
+    function sw.click()
+        local v = sw.flip()
+        if onFlip then onFlip(v) end
+    end
+    renderers[#renderers + 1] = sw.render
+    onAccent(function()
+        if get() then track.BackgroundColor3 = COL.accent end
+    end)
+    track.MouseButton1Click:Connect(sw.click)
+    sw.render()
+    return sw
+end
+
+-- master = { get, set, text?, chip?, quiet? } puts the feature's own switch in the card header
+local function addCard(col, titleText, master)
     local frame = Instance.new("Frame")
     frame.Size = UDim2.new(1, 0, 0, 0)
     frame.AutomaticSize = Enum.AutomaticSize.Y
     frame.BackgroundColor3 = COL.card
     frame.BorderSizePixel = 0
     frame.Parent = col
-    corner(frame, 10)
+    corner(frame, 8)
     stroke(frame)
 
     local lay = Instance.new("UIListLayout")
@@ -2091,26 +2189,35 @@ local function addCard(col, titleText)
     lay.Parent = frame
 
     local head = Instance.new("TextButton")
-    head.Size = UDim2.new(1, 0, 0, 38)
+    head.Size = UDim2.new(1, 0, 0, 40)
     head.BackgroundTransparency = 1
     head.Text = ""
     head.AutoButtonColor = false
     head.LayoutOrder = 0
     head.Parent = frame
 
-    local dot = mkFrame(head, UDim2.new(0, 6, 0, 6), UDim2.new(0, 14, 0.5, -3), COL.accent)
-    corner(dot, 3)
-    onAccent(function() dot.BackgroundColor3 = COL.accent end)
+    local t = mkLabel(head, string.upper(titleText), 11, Enum.Font.GothamBold, COL.text)
+    t.Size = UDim2.new(0, 0, 0, 16)
+    t.AutomaticSize = Enum.AutomaticSize.X
+    t.Position = UDim2.new(0, 14, 0, 12)
+    t.TextTruncate = Enum.TextTruncate.None
+    local ul = mkFrame(t, UDim2.new(1, 0, 0, 2), UDim2.new(0, 0, 1, 3), COL.accent)
+    corner(ul, 1)
+    onAccent(function() ul.BackgroundColor3 = COL.accent end)
 
-    local t = mkLabel(head, titleText, 13, Enum.Font.GothamBold, COL.text)
-    t.Size = UDim2.new(1, -70, 1, 0)
-    t.Position = UDim2.new(0, 28, 0, 0)
-
-    local chev = mkLabel(head, "–", 16, Enum.Font.GothamBold, COL.dim, Enum.TextXAlignment.Center)
-    chev.Size = UDim2.new(0, 30, 1, 0)
-    chev.Position = UDim2.new(1, -36, 0, 0)
-
-    mkFrame(head, UDim2.new(1, -24, 0, 1), UDim2.new(0, 12, 1, -1), COL.border)
+    if master then
+        mkSwitch(head, UDim2.new(1, -54, 0.5, -10), master.get, master.set, function(v)
+            if not master.quiet then
+                notify(master.text or titleText, v and "enabled" or "disabled", v and COL.accent or COL.dim)
+            end
+        end)
+        if master.chip then
+            local chip = mkFrame(head, UDim2.new(0, 40, 0, 18), UDim2.new(1, -(54 + 8 + 40), 0.5, -9), COL.field)
+            corner(chip, 4)
+            stroke(chip)
+            mkLabel(chip, master.chip, 10, Enum.Font.GothamBold, COL.dim, Enum.TextXAlignment.Center)
+        end
+    end
 
     local body = Instance.new("Frame")
     body.Size = UDim2.new(1, 0, 0, 0)
@@ -2119,9 +2226,9 @@ local function addCard(col, titleText)
     body.LayoutOrder = 1
     body.Parent = frame
     local pad = Instance.new("UIPadding")
-    pad.PaddingLeft = UDim.new(0, 8)
-    pad.PaddingRight = UDim.new(0, 8)
-    pad.PaddingTop = UDim.new(0, 8)
+    pad.PaddingLeft = UDim.new(0, 6)
+    pad.PaddingRight = UDim.new(0, 6)
+    pad.PaddingTop = UDim.new(0, 2)
     pad.PaddingBottom = UDim.new(0, 10)
     pad.Parent = body
     local blay = Instance.new("UIListLayout")
@@ -2131,7 +2238,6 @@ local function addCard(col, titleText)
 
     head.MouseButton1Click:Connect(function()
         body.Visible = not body.Visible
-        chev.Text = body.Visible and "–" or "+"
     end)
 
     local card = { frame = frame, body = body, rows = {} }
@@ -2157,7 +2263,7 @@ local function applySearch()
 end
 searchBox:GetPropertyChangedSignal("Text"):Connect(applySearch)
 
--- toggle. opts.chip = "MB2", opts.swatch = { get = fn, cycle = fn }, opts.quiet = no toast
+-- toggle row. opts.chip = "MB2", opts.swatch = { get = fn, cycle = fn }, opts.quiet = no toast
 local function addToggle(card, text, get, set, opts)
     opts = opts or {}
     local row = Instance.new("TextButton")
@@ -2172,11 +2278,6 @@ local function addToggle(card, text, get, set, opts)
 
     local lab = mkLabel(row, text, 13, Enum.Font.GothamMedium, COL.dim)
     lab.Position = UDim2.new(0, 8, 0, 0)
-
-    local track = mkFrame(row, UDim2.new(0, 40, 0, 20), UDim2.new(1, -48, 0.5, -10), COL.switchOff)
-    corner(track, 10)
-    local knob = mkFrame(track, UDim2.new(0, 14, 0, 14), UDim2.new(0, 3, 0.5, -7), Color3.fromRGB(235, 236, 240))
-    corner(knob, 7)
 
     local x = 48
     local swatchBtn = nil
@@ -2205,41 +2306,32 @@ local function addToggle(card, text, get, set, opts)
 
     lab.Size = UDim2.new(1, -(x + 16), 1, 0)
 
-    local function render()
-        local on = get()
-        tween(track, TI.FAST, { BackgroundColor3 = on and COL.accent or COL.switchOff })
-        tween(knob, TI.FAST, {
-            Position = on and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
-        })
-        lab.TextColor3 = on and COL.text or COL.dim
-        lab.Font = on and Enum.Font.GothamBold or Enum.Font.GothamMedium
+    local function style()
+        lab.TextColor3 = get() and COL.text or COL.dim
         if swatchBtn then swatchBtn.BackgroundColor3 = opts.swatch.get() end
     end
-    renderers[#renderers + 1] = render
-    onAccent(function()
-        if get() then track.BackgroundColor3 = COL.accent end
-    end)
+    renderers[#renderers + 1] = style
 
-    row.MouseEnter:Connect(function() tween(row, TI.FAST, { BackgroundTransparency = 0.4 }) end)
-    row.MouseLeave:Connect(function() tween(row, TI.FAST, { BackgroundTransparency = 1 }) end)
-    row.MouseButton1Click:Connect(function()
-        local v = not get()
-        set(v)
-        render()
+    local sw = mkSwitch(row, UDim2.new(1, -48, 0.5, -10), get, set, function(v)
+        style()
         if not opts.quiet then
             notify(text, v and "enabled" or "disabled", v and COL.accent or COL.dim)
         end
     end)
 
+    row.MouseEnter:Connect(function() tween(row, TI.FAST, { BackgroundTransparency = 0.5 }) end)
+    row.MouseLeave:Connect(function() tween(row, TI.FAST, { BackgroundTransparency = 1 }) end)
+    row.MouseButton1Click:Connect(sw.click)
+
     if swatchBtn then
         swatchBtn.MouseButton1Click:Connect(function()
             opts.swatch.cycle()
-            render()
+            style()
         end)
     end
 
     regRow(card, row, text)
-    render()
+    style()
 end
 
 local function addSlider(card, text, minV, maxV, step, get, set, suffix)
@@ -2272,10 +2364,10 @@ local function addSlider(card, text, minV, maxV, step, get, set, suffix)
     hit.AutoButtonColor = false
     hit.Parent = row
 
-    local track = mkFrame(hit, UDim2.new(1, 0, 0, 6), UDim2.new(0, 0, 0.5, -3), COL.field)
-    corner(track, 3)
+    local track = mkFrame(hit, UDim2.new(1, 0, 0, 4), UDim2.new(0, 0, 0.5, -2), COL.switchOff)
+    corner(track, 2)
     local fill = mkFrame(track, UDim2.new(0, 0, 1, 0), nil, Color3.new(1, 1, 1))
-    corner(fill, 3)
+    corner(fill, 2)
     gradient(fill, 0)
     local knob = mkFrame(track, UDim2.new(0, 14, 0, 14), UDim2.new(0, -7, 0.5, -7), Color3.fromRGB(240, 241, 245))
     corner(knob, 7)
@@ -2314,19 +2406,19 @@ local function addSlider(card, text, minV, maxV, step, get, set, suffix)
             setFromX(i.Position.X)
         end
     end)
-    UserInputService.InputChanged:Connect(function(i)
+    RL.track(UserInputService.InputChanged:Connect(function(i)
         if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement
             or i.UserInputType == Enum.UserInputType.Touch) then
             setFromX(i.Position.X)
         end
-    end)
-    UserInputService.InputEnded:Connect(function(i)
+    end))
+    RL.track(UserInputService.InputEnded:Connect(function(i)
         if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1
             or i.UserInputType == Enum.UserInputType.Touch) then
             dragging = false
             tween(knob, TI.FAST, { Size = UDim2.new(0, 14, 0, 14) })
         end
-    end)
+    end))
 
     valBox.Focused:Connect(function()
         valBox.Text = string.format(fmt, math.clamp(get(), minV, maxV))
@@ -2344,22 +2436,23 @@ local function addSlider(card, text, minV, maxV, step, get, set, suffix)
     render()
 end
 
+-- inline dropdown: label on the left, value field on the right, the list opens under the field.
 -- returns the value label so the sky code can write into it
 local function addDropdown(card, text, getNames, getIndex, onPick)
-    local BASE = 54
+    local BASE, W = 32, 138
     local row = Instance.new("Frame")
     row.Size = UDim2.new(1, 0, 0, BASE)
     row.BackgroundTransparency = 1
     row.ClipsDescendants = true
     row.Parent = card.body
 
-    local lab = mkLabel(row, text, 12, Enum.Font.GothamMedium, COL.dim)
-    lab.Size = UDim2.new(1, -16, 0, 18)
+    local lab = mkLabel(row, text, 13, Enum.Font.GothamMedium, COL.dim)
+    lab.Size = UDim2.new(1, -(W + 14), 0, BASE)
     lab.Position = UDim2.new(0, 8, 0, 0)
 
     local box = Instance.new("TextButton")
-    box.Size = UDim2.new(1, -16, 0, 30)
-    box.Position = UDim2.new(0, 8, 0, 20)
+    box.Size = UDim2.new(0, W, 0, 26)
+    box.Position = UDim2.new(1, -(W + 2), 0, 3)
     box.BackgroundColor3 = COL.field
     box.BorderSizePixel = 0
     box.AutoButtonColor = false
@@ -2368,20 +2461,20 @@ local function addDropdown(card, text, getNames, getIndex, onPick)
     corner(box, 6)
     local boxStroke = stroke(box)
 
-    local valLab = mkLabel(box, "", 13, Enum.Font.GothamMedium, COL.text)
-    valLab.Size = UDim2.new(1, -36, 1, 0)
+    local valLab = mkLabel(box, "", 12, Enum.Font.GothamMedium, COL.text)
+    valLab.Size = UDim2.new(1, -30, 1, 0)
     valLab.Position = UDim2.new(0, 10, 0, 0)
 
-    local chev = mkLabel(box, "v", 12, Enum.Font.GothamBold, COL.dim, Enum.TextXAlignment.Center)
-    chev.Size = UDim2.new(0, 24, 1, 0)
-    chev.Position = UDim2.new(1, -28, 0, 0)
+    local chev = mkLabel(box, "v", 11, Enum.Font.GothamBold, COL.dim, Enum.TextXAlignment.Center)
+    chev.Size = UDim2.new(0, 22, 1, 0)
+    chev.Position = UDim2.new(1, -24, 0, 0)
 
     box.MouseEnter:Connect(function() tween(boxStroke, TI.FAST, { Color = COL.accent }) end)
     box.MouseLeave:Connect(function() tween(boxStroke, TI.FAST, { Color = COL.border }) end)
 
     local listFrame = Instance.new("Frame")
-    listFrame.Size = UDim2.new(1, -16, 0, 0)
-    listFrame.Position = UDim2.new(0, 8, 0, BASE)
+    listFrame.Size = UDim2.new(0, W, 0, 0)
+    listFrame.Position = UDim2.new(1, -(W + 2), 0, BASE + 2)
     listFrame.BackgroundColor3 = COL.field
     listFrame.BorderSizePixel = 0
     listFrame.ClipsDescendants = true
@@ -2425,11 +2518,11 @@ local function addDropdown(card, text, getNames, getIndex, onPick)
         if v then
             local h = rebuild()
             listFrame.Visible = true
-            listFrame.Size = UDim2.new(1, -16, 0, 0)
-            tween(listFrame, TI.MED, { Size = UDim2.new(1, -16, 0, h) })
-            tween(row, TI.MED, { Size = UDim2.new(1, 0, 0, BASE + h + 4) })
+            listFrame.Size = UDim2.new(0, W, 0, 0)
+            tween(listFrame, TI.MED, { Size = UDim2.new(0, W, 0, h) })
+            tween(row, TI.MED, { Size = UDim2.new(1, 0, 0, BASE + h + 6) })
         else
-            tween(listFrame, TI.FAST, { Size = UDim2.new(1, -16, 0, 0) })
+            tween(listFrame, TI.FAST, { Size = UDim2.new(0, W, 0, 0) })
             tween(row, TI.FAST, { Size = UDim2.new(1, 0, 0, BASE) })
             task.delay(0.15, function()
                 if not isOpen then listFrame.Visible = false end
@@ -2444,7 +2537,7 @@ local function addDropdown(card, text, getNames, getIndex, onPick)
     local function render()
         local names = getNames()
         local e = names[getIndex()]
-        valLab.Text = e and (e .. "  (" .. getIndex() .. "/" .. #names .. ")") or "none"
+        valLab.Text = e and e or "none"
     end
     renderers[#renderers + 1] = render
 
@@ -2760,7 +2853,7 @@ do
             startPos = holder.Position
         end
     end)
-    UserInputService.InputChanged:Connect(function(i)
+    RL.track(UserInputService.InputChanged:Connect(function(i)
         if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement
             or i.UserInputType == Enum.UserInputType.Touch) then
             local d = i.Position - dragStart
@@ -2768,25 +2861,28 @@ do
                 startPos.X.Scale, startPos.X.Offset + d.X,
                 startPos.Y.Scale, startPos.Y.Offset + d.Y)
         end
-    end)
-    UserInputService.InputEnded:Connect(function(i)
+    end))
+    RL.track(UserInputService.InputEnded:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1
             or i.UserInputType == Enum.UserInputType.Touch then
             dragging = false
         end
-    end)
+    end))
 end
 
 -- ---- pages ----
-local pCombat = addTab("Combat", "aimbot, spinbot and silent aim")
-local pVis = addTab("Visuals", "ESP, skin and sound")
-local pWorld = addTab("World", "sky changer")
-local pSet = addTab("Settings", "interface, theme and config")
+local pCombat = addTab("Combat", "aimbot, spinbot and silent aim", "combat")
+local pVis = addTab("Visuals", "ESP, skin and sound", "eye")
+local pWorld = addTab("World", "sky changer", "globe")
+local pSet = addTab("Settings", "interface, theme and config", "sliders")
 
 -- Combat
 do
-    local c = addCard(pCombat.left, "Aimbot")
-    addToggle(c, "Aimbot", function() return cfg.Aimbot end, function(v) cfg.Aimbot = v end, { chip = "MB2" })
+    local c = addCard(pCombat.left, "Aimbot", {
+        text = "Aimbot", chip = "MB2",
+        get = function() return cfg.Aimbot end,
+        set = function(v) cfg.Aimbot = v end,
+    })
     addSlider(c, "Aim FOV", 1, 90, 1,
         function() return cfg.AimAngle end,
         function(v) cfg.AimAngle = v end, "°")
@@ -2796,17 +2892,22 @@ do
     addToggle(c, "Target players in vehicles", function() return cfg.TargetVehicles end,
         function(v) cfg.TargetVehicles = v end, { quiet = true })
 
-    local s = addCard(pCombat.left, "Spinbot")
-    addToggle(s, "Spinbot", function() return cfg.Spinbot end, function(v) cfg.Spinbot = v end)
+    local s = addCard(pCombat.left, "Spinbot", {
+        get = function() return cfg.Spinbot end,
+        set = function(v) cfg.Spinbot = v end,
+    })
     addSlider(s, "Spin speed", 1, 60, 1,
         function() return cfg.SpinSpeed end,
         function(v) cfg.SpinSpeed = v end)
 
-    local ar = addCard(pCombat.left, "Anti Recoil")
-    addToggle(ar, "Anti Recoil", function() return cfg.AntiRecoil end, function(v)
-        cfg.AntiRecoil = v
-        weaponRefresh()
-    end, { chip = "LMB" })
+    local ar = addCard(pCombat.left, "Anti Recoil", {
+        chip = "LMB",
+        get = function() return cfg.AntiRecoil end,
+        set = function(v)
+            cfg.AntiRecoil = v
+            weaponRefresh()
+        end,
+    })
     addSlider(ar, "Vertical strength", 0, 100, 5,
         function() return cfg.RecoilV end,
         function(v) cfg.RecoilV = v end, "%")
@@ -2814,16 +2915,18 @@ do
         function() return cfg.RecoilH end,
         function(v) cfg.RecoilH = v end, "%")
 
-    local sa = addCard(pCombat.right, "Silent Aim")
+    local sa = addCard(pCombat.right, "Silent Aim", {
+        get = function() return cfg.SilentAim end,
+        set = function(v)
+            cfg.SilentAim = v
+            if v and not silentHooked then
+                notify("Silent Aim", "hooks unavailable on this executor", COL.bad, true)
+            end
+        end,
+    })
     addStatus(sa, "Hooks", function()
         if silentHooked then return "installed", COL.ok end
         return "unavailable", COL.bad
-    end)
-    addToggle(sa, "Silent Aim", function() return cfg.SilentAim end, function(v)
-        cfg.SilentAim = v
-        if v and not silentHooked then
-            notify("Silent Aim", "hooks unavailable on this executor", COL.bad, true)
-        end
     end)
     addToggle(sa, "Show FOV circle", function() return cfg.SilentShowFOV end, function(v) cfg.SilentShowFOV = v end, { quiet = true })
     addToggle(sa, "Visible only", function() return cfg.SilentVisible end, function(v) cfg.SilentVisible = v end, { quiet = true })
@@ -2856,8 +2959,10 @@ do
     local COLMODES = { "Static", "Rainbow", "Health", "Team", "Visibility" }
     local TRACERS = { "Bottom", "Center", "Mouse" }
 
-    local e = addCard(pVis.left, "ESP")
-    addToggle(e, "ESP Master", function() return cfg.ESP end, function(v) cfg.ESP = v end)
+    local e = addCard(pVis.left, "ESP", {
+        get = function() return cfg.ESP end,
+        set = function(v) cfg.ESP = v end,
+    })
     addToggle(e, "Box", function() return cfg.ESP_Box end, function(v) cfg.ESP_Box = v end, {
         quiet = true,
         swatch = {
@@ -2931,15 +3036,17 @@ end
 
 -- World
 do
-    local s = addCard(pWorld.left, "Sky")
+    local s = addCard(pWorld.left, "Sky", {
+        get = function() return cfg.CustomSky end,
+        set = function(v)
+            cfg.CustomSky = v
+            skyApply()
+        end,
+    })
     addStatus(s, "Sky state", function()
         if not cfg.CustomSky then return "off", COL.dim end
         if skyInst then return "applied", COL.ok end
         return "not loaded", COL.warn
-    end)
-    addToggle(s, "Custom Sky", function() return cfg.CustomSky end, function(v)
-        cfg.CustomSky = v
-        skyApply()
     end)
     skyNameLabel = addDropdown(s, "Sky",
         function()
@@ -3324,7 +3431,7 @@ end
                 startPos = win.Position
             end
         end)
-        UserInputService.InputChanged:Connect(function(i)
+        RL.track(UserInputService.InputChanged:Connect(function(i)
             if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement
                 or i.UserInputType == Enum.UserInputType.Touch) then
                 local d = i.Position - dragStart
@@ -3332,20 +3439,20 @@ end
                     startPos.X.Scale, startPos.X.Offset + d.X,
                     startPos.Y.Scale, startPos.Y.Offset + d.Y)
             end
-        end)
-        UserInputService.InputEnded:Connect(function(i)
+        end))
+        RL.track(UserInputService.InputEnded:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.MouseButton1
                 or i.UserInputType == Enum.UserInputType.Touch then
                 dragging = false
             end
-        end)
+        end))
     end
 
     setTab("Outfit")
 end)()
 
 -- ---- input ----
-UserInputService.InputBegan:Connect(function(i, g)
+RL.track(UserInputService.InputBegan:Connect(function(i, g)
     if rebinding and i.UserInputType == Enum.UserInputType.Keyboard then
         rebinding(i.KeyCode)
         return
@@ -3365,20 +3472,20 @@ UserInputService.InputBegan:Connect(function(i, g)
     elseif i.KeyCode == uiCfg.MenuKey then
         setMenu(not menuOpen)
     end
-end)
+end))
 
-UserInputService.InputEnded:Connect(function(i)
+RL.track(UserInputService.InputEnded:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.MouseButton2 then
         holding = false
         locked = nil
     end
-end)
+end))
 
 -- ---- ui loops: fps/ping, border spin, rainbow ----
 do
     local fpsAcc, fpsFrames = 0, 0
     local rainHue = 0
-    RunService.RenderStepped:Connect(function(dt)
+    RL.track(RunService.RenderStepped:Connect(function(dt)
         fpsAcc = fpsAcc + dt
         fpsFrames = fpsFrames + 1
         if fpsAcc >= 0.5 then
@@ -3389,7 +3496,7 @@ do
             end)
             local pingMs = (ok and type(ping) == "number") and math.floor(ping + 0.5) or 0
             local line = fps .. " fps  ·  " .. pingMs .. " ms"
-            footR.Text = line
+            footR.Text = "v2.3  ·  " .. line
             wmLabel.Text = "RobLow  |  " .. line .. "  |  " .. #Players:GetPlayers() .. " players"
         end
         if menuOpen then
@@ -3399,7 +3506,7 @@ do
             rainHue = (rainHue + dt * 0.12) % 1
             setAccent(Color3.fromHSV(rainHue, 0.7, 1))
         end
-    end)
+    end))
 
     task.spawn(function()
         while gui.Parent do
@@ -3416,6 +3523,7 @@ selectTab("Combat")
 setMenu(true)
 notify("RobLow", "ui loaded, " .. uiCfg.MenuKey.Name .. " toggles the menu", COL.accent)
 
+pcall(function() RunService:UnbindFromRenderStep("RobLowAim") end)
 RunService:BindToRenderStep("RobLowAim", Enum.RenderPriority.Camera.Value + 10, function()
     if not holding or not cfg.Aimbot then return end
     if isInVehicle(LocalPlayer) then
@@ -3445,9 +3553,9 @@ RunService:BindToRenderStep("RobLowAim", Enum.RenderPriority.Camera.Value + 10, 
     end
 end)
 
-RunService.Heartbeat:Connect(function(dt)
+RL.track(RunService.Heartbeat:Connect(function(dt)
     doSpin(dt)
-end)
+end))
 
 -- ===================== ESP RENDER =====================
 function ESPX.seg(e, key, ax, ay, bx, by, col, alpha)
@@ -3728,6 +3836,31 @@ function ESPX.render()
     end
 end
 
-RunService.RenderStepped:Connect(ESPX.render)
+RL.track(RunService.RenderStepped:Connect(ESPX.render))
+
+-- ===================== UNLOAD =====================
+-- called by the next execution of this script (see the top of the file)
+RL.env.RobLowUnload = function()
+    for _, c in ipairs(RL.conns) do
+        pcall(function() c:Disconnect() end)
+    end
+    RL.conns = {}
+    pcall(function() RunService:UnbindFromRenderStep("RobLowAim") end)
+    pcall(function() RunService:UnbindFromRenderStep("RobLowRecoil") end)
+    -- the silent aim hooks cannot be removed, so they are starved: no target means they pass everything through
+    sTargetPos = nil
+    sTargetPart = nil
+    silentHooked = false
+    for plr in pairs(drawings) do clearPlr(plr) end
+    if fovCircle then pcall(function() fovCircle:Remove() end) end
+    if ESPX.folder then pcall(function() ESPX.folder:Destroy() end) end
+    cfg.AntiRecoil = false
+    pcall(weaponRefresh)
+    pcall(tungRemove)
+    pcall(skyRemoveOurs)
+    pcall(skyRestore)
+    if killSound then pcall(function() killSound:Destroy() end) end
+    pcall(function() gui:Destroy() end)
+end
 
 print("[RobLow] loaded — aimbot, ESP, spinbot, Tung Tung skin, kill sound, sky, silent aim, anti recoil (ui 2.0)")
