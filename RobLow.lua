@@ -18,7 +18,7 @@ local LocalPlayer = Players.LocalPlayer
 
 -- a second execution first tears the previous one down (connections, drawings, render steps, gui, skin, sky).
 -- one table on purpose: the file is close to Lua's 200-locals cap
-print("[RobLow] build 2.5-fov starting")
+print("[RobLow] build 2.6-alloff starting")
 local RL = {
     conns = {},
     env = (type(getgenv) == "function" and getgenv()) or shared,
@@ -35,45 +35,45 @@ end
 local cfg = {
     Aimbot = false,
     ESP = false,
-    ESP_Box = true,
-    ESP_Name = true,
-    ESP_Dist = true,
-    ESP_Skel = true,
+    ESP_Box = false,
+    ESP_Name = false,
+    ESP_Dist = false,
+    ESP_Skel = false,
     Spinbot = false,
     TungTung = false,      -- a skin is worn; set by the skin changer, not a menu switch anymore
     SkinIndex = 1,         -- entry in SKINX.list (1 = original skin, 3 = Tung Tung Sahur)
     KillSound = false,
     CustomSky = false,
     SilentAim = false,
-    SilentShowFOV = true,
+    SilentShowFOV = false,
     SilentVisible = false, -- require a clear line from camera to target
     SilentFOV = 120,       -- pixels around the cursor, uncalibrated
     SilentChance = 100,    -- percent of reads/casts that get redirected
     AntiRecoil = false,    -- camera counter-rotation while LMB is held and the mouse is still
     RecoilV = 100,         -- percent of the vertical kick that gets cancelled
     RecoilH = 100,         -- percent of the horizontal kick that gets cancelled
-    ZeroValues = true,     -- also zero recoil NumberValues and attributes on the equipped tool
+    ZeroValues = false,     -- also zero recoil NumberValues and attributes on the equipped tool
     FovChanger = false,    -- force the camera's FieldOfView to Fov every frame
     Fov = 90,              -- degrees, 30-120 (Roblox's own default is 70)
     SpinSpeed = 18,
     AimAngle = 18,
-    TargetVehicles = true, -- aimbot and silent aim also pick players who are seated in a vehicle
+    TargetVehicles = false, -- aimbot and silent aim also pick players who are seated in a vehicle
     MaxDist = 3000,
     ESP_Max = 2500,
     SkelMax = 350,
-    ESP_Fill = true,
+    ESP_Fill = false,
     ESP_FillAlpha = 18,    -- percent opacity of the box fill
     ESP_BoxStyle = 1,      -- 1 corners, 2 full
-    ESP_Health = true,
-    ESP_Weapon = true,
-    ESP_Head = true,
-    ESP_Tracers = true,
+    ESP_Health = false,
+    ESP_Weapon = false,
+    ESP_Head = false,
+    ESP_Tracers = false,
     ESP_TracerOrigin = 1,  -- 1 bottom, 2 center, 3 mouse
-    ESP_Arrows = true,
+    ESP_Arrows = false,
     ESP_ArrowRadius = 220, -- px from screen center
     ESP_Chams = false,
     ESP_ChamsOpacity = 40, -- percent fill
-    ESP_Fade = true,
+    ESP_Fade = false,
     ESP_ColorMode = 1,     -- 1 static, 2 rainbow, 3 health, 4 team, 5 visibility
 }
 
@@ -1225,7 +1225,7 @@ local Stats = game:GetService("Stats")
 
 local uiCfg = {
     MenuKey = Enum.KeyCode.RightShift,
-    Notify = true,
+    Notify = false,
     Watermark = false,
     Rainbow = false,
     Scale = 1,
@@ -3531,7 +3531,7 @@ do
             end)
             local pingMs = (ok and type(ping) == "number") and math.floor(ping + 0.5) or 0
             local line = fps .. " fps  ·  " .. pingMs .. " ms"
-            footR.Text = "v2.5  ·  " .. line
+            footR.Text = "v2.6  ·  " .. line
             wmLabel.Text = "RobLow  |  " .. line .. "  |  " .. #Players:GetPlayers() .. " players"
         end
         if menuOpen then
