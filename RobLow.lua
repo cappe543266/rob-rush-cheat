@@ -24,7 +24,8 @@ local cfg = {
     ESP_Dist = true,
     ESP_Skel = true,
     Spinbot = false,
-    TungTung = true,       -- menu switch only, no key
+    TungTung = true,       -- a skin is worn; set by the skin changer, not a menu switch anymore
+    SkinIndex = 3,         -- entry in SKINX.list (1 = original skin, 3 = Tung Tung Sahur)
     KillSound = true,
     CustomSky = true,
     SilentAim = false,
@@ -181,7 +182,23 @@ local function doSpin(dt)
     root.AssemblyLinearVelocity = vel
 end
 
--- ===================== TUNG TUNG SKIN (client-side) =====================
+-- ===================== SKIN CHANGER (client-side) =====================
+-- the window lists SKINX.list. height / yaw / dy are per-skin fit values, all uncalibrated.
+-- one table on purpose: Lua and Luau both cap a function at 200 live locals and this file is close to it
+local SKINX = {
+    list = {
+        { name = "Original Skin", id = 0 },
+        -- [asset id | source: Olivia's store link, Hello-Neighbor | not yet confirmed loading in this file]
+        { name = "Hello Neighbor", id = 116569201826035, height = 5.5, yaw = 0, dy = 0, tag = Color3.fromRGB(255, 150, 50) },
+        -- [asset id | source: Olivia's store link, Tung-Tung-Tung-Sahur | not yet confirmed loading in this file]
+        { name = "Tung Tung Sahur", id = 138151705692565, height = 5.5, yaw = 0, dy = 0, tag = Color3.fromRGB(80, 220, 120) },
+        -- [asset id | source: Olivia's store link, 67-Brainrot-working | not yet confirmed loading in this file]
+        { name = "67 Brainrot", id = 112586636995159, height = 5.5, yaw = 0, dy = 0, tag = Color3.fromRGB(180, 80, 255) },
+    },
+    cache = {},   -- [asset id] = cleaned model template, so switching skins does not reload the asset
+    token = 0,
+}
+
 local TUNG = {
     -- [asset id | source: Olivia's store link, Tung-Tung-Tung-Sahur | not yet confirmed loading in this file]
     ModelAssetId = 138151705692565,
@@ -205,7 +222,7 @@ end
 
 local function tungLoadAsset(id)
     local ok, objs = pcall(function()
-        return game:GetObjects("rbxassetid://" .. id)
+        return game:GetObjects("rbxassetid://" .. string.format("%.0f", id))
     end)
     if ok and objs and #objs > 0 then
         tlog("GetObjects ok, " .. #objs .. " object(s), first is " .. objs[1].ClassName)
@@ -229,6 +246,10 @@ local function tungBuild()
     model.Name = TUNG_NAME
 
     local id = tonumber(TUNG.ModelAssetId) or 0
+    if id ~= 0 and SKINX.cache[id] then
+        model:Destroy()
+        return SKINX.cache[id]:Clone()
+    end
     if id ~= 0 then
         local objs = tungLoadAsset(id)
         if not objs then
@@ -267,6 +288,7 @@ local function tungBuild()
     end
     for _, d in ipairs(kill) do pcall(function() d:Destroy() end) end
 
+    if id ~= 0 then SKINX.cache[id] = model:Clone() end
     return model
 end
 
@@ -380,6 +402,36 @@ LocalPlayer.CharacterAdded:Connect(function()
 end)
 if LocalPlayer.Character then task.spawn(tungApply) end
 
+function SKINX.select(i)
+    local e = SKINX.list[i]
+    if not e then
+        i = 1
+        e = SKINX.list[1]
+    end
+    cfg.SkinIndex = i
+    if e.id == 0 then
+        cfg.TungTung = false
+        tungRemove()
+    else
+        cfg.TungTung = true
+        TUNG.ModelAssetId = e.id
+        TUNG.TargetHeight = e.height
+        TUNG.YawOffset = e.yaw
+        TUNG.Offset = CFrame.new(0, e.dy, 0)
+        tungApply()
+    end
+    if SKINX.after then SKINX.after(e) end  -- the ui hooks in here once it exists
+end
+
+-- debounced re-place after the Adjust sliders move
+function SKINX.reapply()
+    SKINX.token = SKINX.token + 1
+    local t = SKINX.token
+    task.delay(0.2, function()
+        if t == SKINX.token and cfg.TungTung then tungApply() end
+    end)
+end
+
 -- ===================== KILL SOUND =====================
 local KILL = {
     -- [asset id | source: Olivia's store link, Good-Boy | not yet confirmed loading in this file]
@@ -413,7 +465,7 @@ local function killInit()
     local s = Instance.new("Sound")
     s.Name = "RobLowKill"
     s.Volume = KILL.Volume
-    s.SoundId = "rbxassetid://" .. id
+    s.SoundId = "rbxassetid://" .. string.format("%.0f", id)
     s.Parent = SoundService
 
     if killPreload(s) then
@@ -423,7 +475,7 @@ local function killInit()
     end
 
     local ok, objs = pcall(function()
-        return game:GetObjects("rbxassetid://" .. id)
+        return game:GetObjects("rbxassetid://" .. string.format("%.0f", id))
     end)
     if ok and objs then
         for _, o in ipairs(objs) do
@@ -514,7 +566,7 @@ local function skyTemplate(entry)
 
     local objs = nil
     local ok, res = pcall(function()
-        return game:GetObjects("rbxassetid://" .. entry.id)
+        return game:GetObjects("rbxassetid://" .. string.format("%.0f", entry.id))
     end)
     if ok and res and #res > 0 then
         objs = res
@@ -1152,6 +1204,7 @@ local LIMITS = {
     ESP_BoxStyle     = { 1, 2 },
     ESP_TracerOrigin = { 1, 3 },
     ESP_ColorMode    = { 1, 5 },
+    SkinIndex        = { 1, 99 },
 }
 
 local CFG_DIR = "RobLow"
@@ -2589,7 +2642,7 @@ end
 local defaultSnap = cfgSnapshot()
 
 local function applySnapshot(d)
-    local oldTung, oldSky, oldSkyIdx = cfg.TungTung, cfg.CustomSky, skyIndex
+    local oldTung, oldSky, oldSkyIdx, oldSkin = cfg.TungTung, cfg.CustomSky, skyIndex, cfg.SkinIndex
 
     if type(d.cfg) == "table" then
         for k, v in pairs(d.cfg) do
@@ -2634,7 +2687,7 @@ local function applySnapshot(d)
     if ac and not uiCfg.Rainbow then setAccent(ac) end
     updateHints()
 
-    if cfg.TungTung ~= oldTung then tungApply() end
+    if cfg.SkinIndex ~= oldSkin or cfg.TungTung ~= oldTung then SKINX.select(cfg.SkinIndex) end
     if cfg.CustomSky ~= oldSky or skyIndex ~= oldSkyIdx then skyApply() end
     weaponRefresh()
     refreshAll()
@@ -2682,6 +2735,7 @@ local function setMenu(v)
         tween(animScale, TI.POP, { Scale = 1 })
         tween(glow, TI.MED, { BackgroundTransparency = 0.9 })
     else
+        if SKINX.hideUI then SKINX.hideUI() end
         tween(main, TI.FAST, { GroupTransparency = 1 })
         tween(animScale, TI.FAST, { Scale = 0.95 })
         tween(glow, TI.FAST, { BackgroundTransparency = 1 })
@@ -2861,15 +2915,13 @@ do
         function(v) cfg.SkelMax = v end, " studs")
 
     local k = addCard(pVis.right, "Skin and Sound")
-    addStatus(k, "Tung Tung skin", function()
-        if not cfg.TungTung then return "off", COL.dim end
-        if tungSkin then return "active", COL.ok end
+    addStatus(k, "Skin", function()
+        local e = SKINX.list[cfg.SkinIndex]
+        if not e or e.id == 0 then return "original", COL.dim end
+        if tungSkin then return e.name, COL.ok end
         return "not loaded", COL.warn
     end)
-    addToggle(k, "Tung Tung Skin", function() return cfg.TungTung end, function(v)
-        cfg.TungTung = v
-        tungApply()
-    end)
+    addButton(k, "Open Skin Changer", function() SKINX.toggleUI() end)
     addStatus(k, "Kill sound", function()
         if killSound then return "loaded", COL.ok end
         return "not loaded", COL.warn
@@ -2952,6 +3004,345 @@ do
         notify("Config", "defaults restored", COL.warn, true)
     end)
 end
+
+-- ---- skin changer window ----
+-- built inside its own function: its locals get a separate 200-locals budget (the main chunk is nearly full)
+;(function()
+    local setTab
+    local winOpen = false
+    local winToken = 0
+
+    local win = Instance.new("CanvasGroup")
+    win.Name = "SkinWin"
+    win.AnchorPoint = Vector2.new(0.5, 0.5)
+    win.Position = UDim2.new(0.5, 0, 0.5, 0)
+    win.Size = UDim2.new(0, 620, 0, 430)
+    win.BackgroundColor3 = Color3.fromRGB(13, 13, 16)
+    win.BorderSizePixel = 0
+    win.GroupTransparency = 1
+    win.Visible = false
+    win.Parent = gui
+    corner(win, 8)
+    local winScale = Instance.new("UIScale")
+    winScale.Scale = 0.94
+    winScale.Parent = win
+    insetBorder(win, 7, COL.border, 1)
+
+    -- header: accent title, underlined tabs, close
+    local head = mkFrame(win, UDim2.new(1, 0, 0, 42), nil, Color3.fromRGB(16, 16, 20))
+    mkFrame(head, UDim2.new(1, 0, 0, 1), UDim2.new(0, 0, 1, -1), COL.border)
+
+    local dragZone = mkFrame(head, UDim2.new(1, -50, 1, 0), nil, COL.bg, 1)
+    local title = mkLabel(dragZone, "Skin Changer", 13, Enum.Font.GothamBold, COL.accent)
+    title.Size = UDim2.new(0, 130, 1, 0)
+    title.Position = UDim2.new(0, 14, 0, 0)
+    onAccent(function() title.TextColor3 = COL.accent end)
+
+    local tabBtns = {}
+    for i, n in ipairs({ "Outfit", "Adjust" }) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0, 70, 1, 0)
+        b.Position = UDim2.new(0, 150 + (i - 1) * 74, 0, 0)
+        b.BackgroundTransparency = 1
+        b.AutoButtonColor = false
+        b.Text = n
+        b.Font = Enum.Font.GothamMedium
+        b.TextSize = 12
+        b.TextColor3 = COL.dim
+        b.Parent = head
+        local ul = mkFrame(b, UDim2.new(1, -10, 0, 2), UDim2.new(0, 5, 1, -3), COL.accent)
+        ul.Visible = false
+        onAccent(function() ul.BackgroundColor3 = COL.accent end)
+        tabBtns[n] = { btn = b, ul = ul }
+        b.MouseButton1Click:Connect(function() setTab(n) end)
+    end
+
+    local closeW = Instance.new("TextButton")
+    closeW.Size = UDim2.new(0, 28, 0, 28)
+    closeW.Position = UDim2.new(1, -38, 0.5, -14)
+    closeW.BackgroundColor3 = Color3.fromRGB(22, 23, 28)
+    closeW.BorderSizePixel = 0
+    closeW.AutoButtonColor = false
+    closeW.Text = "X"
+    closeW.Font = Enum.Font.GothamBold
+    closeW.TextSize = 12
+    closeW.TextColor3 = COL.dim
+    closeW.Parent = head
+    corner(closeW, 6)
+    closeW.MouseEnter:Connect(function()
+        tween(closeW, TI.FAST, { BackgroundColor3 = COL.bad, TextColor3 = Color3.new(1, 1, 1) })
+    end)
+    closeW.MouseLeave:Connect(function()
+        tween(closeW, TI.FAST, { BackgroundColor3 = Color3.fromRGB(22, 23, 28), TextColor3 = COL.dim })
+    end)
+
+    -- Outfit page: search + card grid
+    local gridPage = mkFrame(win, UDim2.new(1, 0, 1, -42), UDim2.new(0, 0, 0, 42), COL.bg, 1)
+
+    local search = Instance.new("TextBox")
+    search.Size = UDim2.new(0, 220, 0, 26)
+    search.Position = UDim2.new(0, 14, 0, 8)
+    search.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+    search.BorderSizePixel = 0
+    search.Text = ""
+    search.PlaceholderText = "Search Skins"
+    search.PlaceholderColor3 = COL.dim
+    search.TextColor3 = COL.text
+    search.TextSize = 12
+    search.Font = Enum.Font.GothamMedium
+    search.TextXAlignment = Enum.TextXAlignment.Left
+    search.ClearTextOnFocus = false
+    search.Parent = gridPage
+    corner(search, 5)
+    do
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0, 10)
+        pad.PaddingRight = UDim.new(0, 10)
+        pad.Parent = search
+    end
+
+    local grid = Instance.new("ScrollingFrame")
+    grid.Size = UDim2.new(1, -16, 1, -48)
+    grid.Position = UDim2.new(0, 8, 0, 42)
+    grid.BackgroundTransparency = 1
+    grid.BorderSizePixel = 0
+    grid.ScrollBarThickness = 3
+    grid.CanvasSize = UDim2.new(0, 0, 0, 0)
+    grid.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    grid.Parent = gridPage
+    onAccent(function() grid.ScrollBarImageColor3 = COL.accent end)
+    do
+        local gl = Instance.new("UIGridLayout")
+        gl.CellSize = UDim2.new(0, 104, 0, 142)
+        gl.CellPadding = UDim2.new(0, 8, 0, 8)
+        gl.SortOrder = Enum.SortOrder.LayoutOrder
+        gl.Parent = grid
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0, 6)
+        pad.PaddingRight = UDim.new(0, 6)
+        pad.PaddingTop = UDim.new(0, 4)
+        pad.PaddingBottom = UDim.new(0, 8)
+        pad.Parent = grid
+    end
+
+    -- Adjust page: fit sliders for the worn skin
+    local adjustPage = mkFrame(win, UDim2.new(1, 0, 1, -42), UDim2.new(0, 0, 0, 42), COL.bg, 1)
+    adjustPage.Visible = false
+    do
+        local lay = Instance.new("UIListLayout")
+        lay.Padding = UDim.new(0, 8)
+        lay.SortOrder = Enum.SortOrder.LayoutOrder
+        lay.Parent = adjustPage
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0, 18)
+        pad.PaddingRight = UDim.new(0, 18)
+        pad.PaddingTop = UDim.new(0, 14)
+        pad.Parent = adjustPage
+    end
+    local adjustHint = mkLabel(adjustPage, "", 12, Enum.Font.GothamMedium, COL.dim)
+    adjustHint.Size = UDim2.new(1, 0, 0, 20)
+    adjustHint.LayoutOrder = 0
+
+    local function curSkin()
+        local e = SKINX.list[cfg.SkinIndex]
+        if e and e.id ~= 0 then return e end
+        return nil
+    end
+
+    local acard = { body = adjustPage, rows = {} }
+    addSlider(acard, "Height (studs)", 1, 20, 0.1,
+        function() local e = curSkin(); return e and e.height or TUNG.TargetHeight end,
+        function(v)
+            local e = curSkin()
+            if e then
+                e.height = v
+                TUNG.TargetHeight = v
+                SKINX.reapply()
+            end
+        end)
+    addSlider(acard, "Yaw offset", -180, 180, 5,
+        function() local e = curSkin(); return e and e.yaw or 0 end,
+        function(v)
+            local e = curSkin()
+            if e then
+                e.yaw = v
+                TUNG.YawOffset = v
+                SKINX.reapply()
+            end
+        end, "°")
+    addSlider(acard, "Vertical nudge", -5, 5, 0.1,
+        function() local e = curSkin(); return e and e.dy or 0 end,
+        function(v)
+            local e = curSkin()
+            if e then
+                e.dy = v
+                TUNG.Offset = CFrame.new(0, v, 0)
+                SKINX.reapply()
+            end
+        end, " studs")
+    addButton(acard, "Reapply skin", function()
+        if cfg.TungTung then tungApply() end
+    end)
+
+    -- cards
+    local cardStrokes = {}
+
+    local function restyle()
+        for i, st in pairs(cardStrokes) do
+            local sel = (cfg.SkinIndex == i)
+            st.Color = sel and COL.accent or COL.border
+            st.Thickness = sel and 2 or 1
+        end
+        local e = curSkin()
+        adjustHint.Text = e and ("Fitting: " .. e.name .. "  (live, values are uncalibrated)")
+            or "Pick a skin in Outfit first, Original Skin has nothing to adjust."
+    end
+    onAccent(restyle)
+
+    local function initials(name)
+        local out = ""
+        for w in string.gmatch(name, "%S+") do
+            out = out .. string.upper(string.sub(w, 1, 1))
+        end
+        return string.sub(out, 1, 3)
+    end
+
+    local function makeCard(i, e)
+        local btn = Instance.new("TextButton")
+        btn.Text = ""
+        btn.AutoButtonColor = false
+        btn.BackgroundColor3 = Color3.fromRGB(22, 23, 28)
+        btn.BorderSizePixel = 0
+        btn.LayoutOrder = i
+        btn.Parent = grid
+        corner(btn, 6)
+        cardStrokes[i] = stroke(btn, COL.border, 1)
+
+        -- letters sit behind the thumbnail, so a thumbnail that fails to load still leaves a readable card
+        local ini = mkLabel(btn, e.id == 0 and "OFF" or initials(e.name), 22, Enum.Font.GothamBold,
+            Color3.fromRGB(70, 72, 82), Enum.TextXAlignment.Center)
+        ini.Size = UDim2.new(1, 0, 0, 100)
+        ini.Position = UDim2.new(0, 0, 0, 5)
+
+        if e.id ~= 0 then
+            -- [thumbnail url | rbxthumb Asset type | not yet confirmed rendering in an executor gui]
+            local img = Instance.new("ImageLabel")
+            img.Size = UDim2.new(1, -10, 0, 100)
+            img.Position = UDim2.new(0, 5, 0, 5)
+            img.BackgroundTransparency = 1
+            img.ScaleType = Enum.ScaleType.Fit
+            img.Image = "rbxthumb://type=Asset&id=" .. string.format("%.0f", e.id) .. "&w=150&h=150"
+            img.Parent = btn
+        end
+
+        local nameL = mkLabel(btn, e.name, 11, Enum.Font.GothamMedium, COL.text, Enum.TextXAlignment.Center)
+        nameL.Size = UDim2.new(1, -8, 0, 28)
+        nameL.Position = UDim2.new(0, 4, 0, 108)
+        nameL.TextWrapped = true
+        nameL.TextTruncate = Enum.TextTruncate.None
+        nameL.TextYAlignment = Enum.TextYAlignment.Top
+
+        local tagCol = e.tag or COL.dim
+        mkFrame(btn, UDim2.new(1, -12, 0, 2), UDim2.new(0, 6, 1, -5), tagCol)
+
+        btn.MouseEnter:Connect(function()
+            tween(btn, TI.FAST, { BackgroundColor3 = Color3.fromRGB(30, 31, 38) })
+        end)
+        btn.MouseLeave:Connect(function()
+            tween(btn, TI.FAST, { BackgroundColor3 = Color3.fromRGB(22, 23, 28) })
+        end)
+        btn.MouseButton1Click:Connect(function()
+            SKINX.select(i)
+        end)
+    end
+
+    local function rebuild()
+        for _, c in ipairs(grid:GetChildren()) do
+            if c:IsA("TextButton") then c:Destroy() end
+        end
+        cardStrokes = {}
+        local q = string.lower(search.Text)
+        for i, e in ipairs(SKINX.list) do
+            if q == "" or string.find(string.lower(e.name), q, 1, true) then
+                makeCard(i, e)
+            end
+        end
+        restyle()
+    end
+    search:GetPropertyChangedSignal("Text"):Connect(rebuild)
+
+    setTab = function(n)
+        gridPage.Visible = (n == "Outfit")
+        adjustPage.Visible = (n == "Adjust")
+        for name, t in pairs(tabBtns) do
+            local on = (name == n)
+            t.ul.Visible = on
+            t.btn.TextColor3 = on and COL.text or COL.dim
+        end
+        refreshAll()
+    end
+
+    -- open / close
+    local function setWin(v)
+        winOpen = v
+        winToken = winToken + 1
+        local token = winToken
+        if v then
+            win.Visible = true
+            rebuild()
+            refreshAll()
+            tween(win, TI.MED, { GroupTransparency = 0 })
+            tween(winScale, TI.POP, { Scale = 1 })
+        else
+            tween(win, TI.FAST, { GroupTransparency = 1 })
+            tween(winScale, TI.FAST, { Scale = 0.95 })
+            task.delay(0.18, function()
+                if not winOpen and token == winToken then win.Visible = false end
+            end)
+        end
+    end
+    SKINX.toggleUI = function() setWin(not winOpen) end
+    SKINX.hideUI = function() if winOpen then setWin(false) end end
+    closeW.MouseButton1Click:Connect(function() setWin(false) end)
+
+    SKINX.after = function(e)
+        restyle()
+        refreshAll()
+        notify("Skin Changer",
+            e.id == 0 and "original skin restored" or ("wearing " .. e.name),
+            COL.accent)
+    end
+
+    -- drag by the header
+    do
+        local dragging, dragStart, startPos = false, nil, nil
+        dragZone.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1
+                or i.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = i.Position
+                startPos = win.Position
+            end
+        end)
+        UserInputService.InputChanged:Connect(function(i)
+            if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement
+                or i.UserInputType == Enum.UserInputType.Touch) then
+                local d = i.Position - dragStart
+                win.Position = UDim2.new(
+                    startPos.X.Scale, startPos.X.Offset + d.X,
+                    startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end)
+        UserInputService.InputEnded:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1
+                or i.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
+            end
+        end)
+    end
+
+    setTab("Outfit")
+end)()
 
 -- ---- input ----
 UserInputService.InputBegan:Connect(function(i, g)
