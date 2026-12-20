@@ -18,7 +18,7 @@ local LocalPlayer = Players.LocalPlayer
 
 -- a second execution first tears the previous one down (connections, drawings, render steps, gui, skin, sky).
 -- one table on purpose: the file is close to Lua's 200-locals cap
-print("[RobLow] build 2.6-alloff starting")
+print("[RobLow] build 2.7-discord starting")
 local RL = {
     conns = {},
     env = (type(getgenv) == "function" and getgenv()) or shared,
@@ -1387,7 +1387,7 @@ local function t2col(t)
     return Color3.fromRGB(math.clamp(r, 0, 255), math.clamp(g, 0, 255), math.clamp(b, 0, 255))
 end
 
-local installLogo
+local installLogo, installDiscord
 do
 -- ---- logo (embedded 128px PNG, written to RobLow/logo.png once, loaded with getcustomasset) ----
 -- [source: Olivia's RL monogram, cropped to square + resized | not yet confirmed rendering in an executor]
@@ -1712,6 +1712,75 @@ local LOGO_B64 = table.concat({
         logoFallback.Visible = false
     end
     end
+
+    -- [source: Olivia's Discord logo, white glyph on transparent, 96px | not yet confirmed rendering in an executor gui]
+    local DISCORD_FILE = "RobLow/discord.png"
+    local DISCORD_B64 = table.concat({
+    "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",
+    "7PLwfzXIfgVYNkJYAAAAAElFTkSuQmCC"
+    })
+
+    installDiscord = function(img, fallback)
+        if type(getcustomasset) ~= "function" or type(writefile) ~= "function" or type(isfile) ~= "function" then
+            return
+        end
+        pcall(function()
+            if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(CFG_DIR) then
+                makefolder(CFG_DIR)
+            end
+        end)
+        local okE, exists = pcall(isfile, DISCORD_FILE)
+        if not (okE and exists) then
+            local okW = pcall(function() writefile(DISCORD_FILE, b64decode(DISCORD_B64)) end)
+            if not okW then return end
+        end
+        local okA, asset = pcall(getcustomasset, DISCORD_FILE)
+        if okA and type(asset) == "string" and asset ~= "" then
+            img.Image = asset
+            img.Visible = true
+            fallback.Visible = false
+        end
+    end
 end
 
 -- ---- root gui ----
@@ -1836,7 +1905,7 @@ do
 
     footR = mkLabel(header, "", 12, Enum.Font.GothamMedium, COL.dim, Enum.TextXAlignment.Right)
     footR.Size = UDim2.new(0, 240, 1, 0)
-    footR.Position = UDim2.new(1, -296, 0, 0)
+    footR.Position = UDim2.new(1, -340, 0, 0)
 
     closeBtn = Instance.new("TextButton")
     closeBtn.Size = UDim2.new(0, 30, 0, 28)
@@ -1857,6 +1926,42 @@ do
     closeBtn.MouseLeave:Connect(function()
         tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.field })
     end)
+
+    -- discord icon, left of the minimize button. its click handler is wired further down, once notify exists
+    local discordBtn = Instance.new("TextButton")
+    discordBtn.Size = UDim2.new(0, 30, 0, 28)
+    discordBtn.Position = UDim2.new(1, -82, 0.5, -14)
+    discordBtn.BackgroundColor3 = COL.field
+    discordBtn.BorderSizePixel = 0
+    discordBtn.AutoButtonColor = false
+    discordBtn.Text = ""
+    discordBtn.Parent = header
+    corner(discordBtn, 7)
+    stroke(discordBtn)
+
+    local dFallback = mkLabel(discordBtn, "D", 13, Enum.Font.GothamBold, COL.text, Enum.TextXAlignment.Center)
+    local dIcon = Instance.new("ImageLabel")
+    dIcon.Size = UDim2.new(0, 18, 0, 18)
+    dIcon.Position = UDim2.new(0.5, -9, 0.5, -9)
+    dIcon.BackgroundTransparency = 1
+    dIcon.ScaleType = Enum.ScaleType.Fit
+    dIcon.ImageColor3 = COL.text
+    dIcon.Image = ""
+    dIcon.Visible = false
+    dIcon.Parent = discordBtn
+    task.spawn(installDiscord, dIcon, dFallback)
+
+    discordBtn.MouseEnter:Connect(function()
+        tween(discordBtn, TI.FAST, { BackgroundColor3 = COL.cardHi })
+        tween(dIcon, TI.FAST, { ImageColor3 = COL.accent })
+        tween(dFallback, TI.FAST, { TextColor3 = COL.accent })
+    end)
+    discordBtn.MouseLeave:Connect(function()
+        tween(discordBtn, TI.FAST, { BackgroundColor3 = COL.field })
+        tween(dIcon, TI.FAST, { ImageColor3 = COL.text })
+        tween(dFallback, TI.FAST, { TextColor3 = COL.text })
+    end)
+    RL.discordBtn = discordBtn
 
     local topLine = mkFrame(main, UDim2.new(1, 0, 0, 2), nil, Color3.new(1, 1, 1))
     topLine.ZIndex = 6
@@ -1974,6 +2079,47 @@ local function notify(title, text, col, force)
         task.delay(0.3, function()
             if wrap.Parent then wrap:Destroy() end
         end)
+    end)
+end
+
+-- ---- discord invite (header icon) ----
+-- opens the invite in the Discord desktop app through its local RPC port and always copies the link as well.
+-- [rpc port 6463 | commonly used by executors, not confirmed on every one]
+do
+    local CODE = "FActkWZMEe"
+    local URL = "https://discord.gg/" .. CODE
+
+    RL.discordBtn.MouseButton1Click:Connect(function()
+        local copied = false
+        local clip = setclipboard or toclipboard
+        if type(clip) == "function" then
+            copied = pcall(clip, URL)
+        end
+
+        local req = (syn and syn.request) or http_request or request or (http and http.request)
+        local opened = false
+        if type(req) == "function" then
+            local ok, res = pcall(req, {
+                Url = "http://127.0.0.1:6463/rpc?v=1",
+                Method = "POST",
+                Headers = { ["Content-Type"] = "application/json", ["Origin"] = "https://discord.com" },
+                Body = HttpService:JSONEncode({
+                    cmd = "INVITE_BROWSER",
+                    args = { code = CODE },
+                    nonce = HttpService:GenerateGUID(false),
+                }),
+            })
+            opened = ok and type(res) == "table" and (res.StatusCode == 200 or res.Success == true)
+        end
+
+        print("[RobLow] discord: " .. URL)
+        if opened then
+            notify("Discord", "invite opened in the Discord app", COL.ok, true)
+        elseif copied then
+            notify("Discord", "link copied: discord.gg/" .. CODE, COL.accent, true)
+        else
+            notify("Discord", "open discord.gg/" .. CODE .. " (see console)", COL.warn, true)
+        end
     end)
 end
 
@@ -3531,7 +3677,7 @@ do
             end)
             local pingMs = (ok and type(ping) == "number") and math.floor(ping + 0.5) or 0
             local line = fps .. " fps  ·  " .. pingMs .. " ms"
-            footR.Text = "v2.6  ·  " .. line
+            footR.Text = "v2.7  ·  " .. line
             wmLabel.Text = "RobLow  |  " .. line .. "  |  " .. #Players:GetPlayers() .. " players"
         end
         if menuOpen then
