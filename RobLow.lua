@@ -18,7 +18,7 @@ local LocalPlayer = Players.LocalPlayer
 
 -- a second execution first tears the previous one down (connections, drawings, render steps, gui, skin, sky).
 -- one table on purpose: the file is close to Lua's 200-locals cap
-print("[RobLow] build 2.8-carchams starting")
+print("[RobLow] build 3.0-carmine starting")
 local RL = {
     conns = {},
     env = (type(getgenv) == "function" and getgenv()) or shared,
@@ -66,7 +66,6 @@ local cfg = {
     CarFill = 55,          -- percent fill opacity
     CarRange = 1500,       -- studs
     CarPulse = false,      -- slow fill breathing
-    CarMine = false,       -- also highlight the vehicle you are sitting in
     SpinSpeed = 18,
     AimAngle = 18,
     TargetVehicles = false, -- aimbot and silent aim also pick players who are seated in a vehicle
@@ -2100,7 +2099,7 @@ end
 -- opens the invite in the Discord desktop app through its local RPC port and always copies the link as well.
 -- [rpc port 6463 | commonly used by executors, not confirmed on every one]
 do
-    local CODE = "FActkWZMEe"
+    local CODE = "Ge3UuDgpSU"
     local URL = "https://discord.gg/" .. CODE
 
     RL.discordBtn.MouseButton1Click:Connect(function()
@@ -3239,7 +3238,6 @@ do
         refreshAll()
     end, function() return RL.car.color end)
     addToggle(cr, "Pulse", function() return cfg.CarPulse end, function(v) cfg.CarPulse = v end, { quiet = true })
-    addToggle(cr, "Include my car", function() return cfg.CarMine end, function(v) cfg.CarMine = v end, { quiet = true })
     addSlider(cr, "Fill opacity", 0, 100, 5,
         function() return cfg.CarFill end,
         function(v) cfg.CarFill = v end, "%")
@@ -3724,7 +3722,7 @@ do
             end)
             local pingMs = (ok and type(ping) == "number") and math.floor(ping + 0.5) or 0
             local line = fps .. " fps  ·  " .. pingMs .. " ms"
-            footR.Text = "v2.8  ·  " .. line
+            footR.Text = "v3.0  ·  " .. line
             wmLabel.Text = "RobLow  |  " .. line .. "  |  " .. #Players:GetPlayers() .. " players"
         end
         if menuOpen then
@@ -4130,21 +4128,13 @@ do
         if not c then return end
         local camPos = c.CFrame.Position
 
-        local mine = nil
-        if not cfg.CarMine then
-            local char = LocalPlayer.Character
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            local sp = hum and hum.SeatPart
-            if sp then mine = modelOf(sp) end
-        end
-
         local cars, seen = {}, {}
         for seat in pairs(CAR.seats) do
             if not seat.Parent then
                 CAR.seats[seat] = nil
             else
                 local m = modelOf(seat)
-                if m and m ~= mine and not seen[m] then
+                if m and not seen[m] then
                     seen[m] = true
                     local ok, pos = pcall(function() return m:GetPivot().Position end)
                     if ok then
