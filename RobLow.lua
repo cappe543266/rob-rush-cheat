@@ -18,7 +18,7 @@ local LocalPlayer = Players.LocalPlayer
 
 -- a second execution first tears the previous one down (connections, drawings, render steps, gui, skin, sky).
 -- one table on purpose: the file is close to Lua's 200-locals cap
-print("[RobLow] build 3.0-carmine starting")
+print("[RobLow] build 3.1-gap starting")
 local RL = {
     conns = {},
     env = (type(getgenv) == "function" and getgenv()) or shared,
@@ -2418,7 +2418,7 @@ local function addCard(col, titleText, master)
     pad.PaddingBottom = UDim.new(0, 12)
     pad.Parent = body
     local blay = Instance.new("UIListLayout")
-    blay.Padding = UDim.new(0, 10)
+    blay.Padding = UDim.new(0, 14)
     blay.SortOrder = Enum.SortOrder.LayoutOrder
     blay.Parent = body
 
@@ -2453,7 +2453,7 @@ searchBox:GetPropertyChangedSignal("Text"):Connect(applySearch)
 local function addToggle(card, text, get, set, opts)
     opts = opts or {}
     local row = Instance.new("TextButton")
-    row.Size = UDim2.new(1, 0, 0, 30)
+    row.Size = UDim2.new(1, 0, 0, 36)
     row.BackgroundColor3 = COL.cardHi
     row.BackgroundTransparency = 1
     row.BorderSizePixel = 0
@@ -2625,7 +2625,7 @@ end
 -- inline dropdown: label on the left, value field on the right, the list opens under the field.
 -- returns the value label so the sky code can write into it
 local function addDropdown(card, text, getNames, getIndex, onPick)
-    local BASE, W = 32, 138
+    local BASE, W = 38, 138
     local row = Instance.new("Frame")
     row.Size = UDim2.new(1, 0, 0, BASE)
     row.BackgroundTransparency = 1
@@ -2638,7 +2638,7 @@ local function addDropdown(card, text, getNames, getIndex, onPick)
 
     local box = Instance.new("TextButton")
     box.Size = UDim2.new(0, W, 0, 26)
-    box.Position = UDim2.new(1, -(W + 2), 0, 3)
+    box.Position = UDim2.new(1, -(W + 2), 0, 6)
     box.BackgroundColor3 = COL.field
     box.BorderSizePixel = 0
     box.AutoButtonColor = false
@@ -2734,7 +2734,7 @@ end
 
 local function addKeybind(card, text, get, set, onChange)
     local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 30)
+    row.Size = UDim2.new(1, 0, 0, 36)
     row.BackgroundTransparency = 1
     row.Parent = card.body
 
@@ -2782,7 +2782,7 @@ end
 
 local function addButton(card, text, fn)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 0, 30)
+    b.Size = UDim2.new(1, 0, 0, 34)
     b.BackgroundColor3 = COL.field
     b.BorderSizePixel = 0
     b.AutoButtonColor = false
@@ -2856,7 +2856,7 @@ end
 -- read-only status line: fn returns text, color
 local function addStatus(card, text, fn)
     local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 30)
+    row.Size = UDim2.new(1, 0, 0, 34)
     row.BackgroundTransparency = 1
     row.Parent = card.body
 
@@ -3722,7 +3722,7 @@ do
             end)
             local pingMs = (ok and type(ping) == "number") and math.floor(ping + 0.5) or 0
             local line = fps .. " fps  ·  " .. pingMs .. " ms"
-            footR.Text = "v3.0  ·  " .. line
+            footR.Text = "v3.1  ·  " .. line
             wmLabel.Text = "RobLow  |  " .. line .. "  |  " .. #Players:GetPlayers() .. " players"
         end
         if menuOpen then
