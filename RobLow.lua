@@ -18,10 +18,17 @@ local LocalPlayer = Players.LocalPlayer
 
 -- a second execution first tears the previous one down (connections, drawings, render steps, gui, skin, sky).
 -- one table on purpose: the file is close to Lua's 200-locals cap
-print("[RobLow] build 2.7-discord starting")
+print("[RobLow] build 2.8-carchams starting")
 local RL = {
     conns = {},
     env = (type(getgenv) == "function" and getgenv()) or shared,
+    -- car chams state; the logic lives near the end of the file
+    car = {
+        color = Color3.fromRGB(150, 120, 255),
+        seats = {},                                -- [Seat/VehicleSeat] = true
+        of = setmetatable({}, { __mode = "k" }),   -- [seat] = vehicle Model, or false when it is not a vehicle
+        hl = {},                                   -- [vehicle Model] = Highlight
+    },
 }
 function RL.track(c)
     RL.conns[#RL.conns + 1] = c
@@ -55,6 +62,11 @@ local cfg = {
     ZeroValues = false,     -- also zero recoil NumberValues and attributes on the equipped tool
     FovChanger = false,    -- force the camera's FieldOfView to Fov every frame
     Fov = 90,              -- degrees, 30-120 (Roblox's own default is 70)
+    CarChams = false,      -- glowing see-through highlight on nearby vehicles
+    CarFill = 55,          -- percent fill opacity
+    CarRange = 1500,       -- studs
+    CarPulse = false,      -- slow fill breathing
+    CarMine = false,       -- also highlight the vehicle you are sitting in
     SpinSpeed = 18,
     AimAngle = 18,
     TargetVehicles = false, -- aimbot and silent aim also pick players who are seated in a vehicle
@@ -1250,6 +1262,8 @@ local LIMITS = {
     ESP_ColorMode    = { 1, 5 },
     SkinIndex        = { 1, 99 },
     Fov              = { 30, 120 },
+    CarFill          = { 0, 100 },
+    CarRange         = { 100, 5000 },
 }
 
 local CFG_DIR = "RobLow"
@@ -2799,7 +2813,7 @@ local function addButton(card, text, fn)
     regRow(card, b, text)
 end
 
-local function addSwatches(card, text, colors, onPick)
+local function addSwatches(card, text, colors, onPick, getCur)
     local row = Instance.new("Frame")
     row.Size = UDim2.new(1, 0, 0, 58)
     row.BackgroundTransparency = 1
@@ -2830,9 +2844,12 @@ local function addSwatches(card, text, colors, onPick)
         b.MouseLeave:Connect(function() tween(b, TI.FAST, { Size = UDim2.new(0, 24, 0, 24), Position = UDim2.new(0, 8 + (i - 1) * 32, 0, 26) }) end)
     end
 
-    onAccent(function()
-        for _, it in ipairs(list) do it.s.Enabled = (COL.accent == it.c) end
-    end)
+    local function update()
+        local cur = getCur and getCur() or COL.accent
+        for _, it in ipairs(list) do it.s.Enabled = (cur == it.c) end
+    end
+    renderers[#renderers + 1] = update
+    onAccent(update)
 
     regRow(card, row, text)
 end
@@ -2893,6 +2910,7 @@ local function cfgSnapshot()
     d.skyIndex = skyIndex
     d.boxColor = col2t(BOX_COLOR)
     d.skelColor = col2t(SKEL_COLOR)
+    d.carColor = col2t(RL.car.color)
     d.accent = col2t(COL.accent)
     d.ui = {
         MenuKey = uiCfg.MenuKey.Name,
@@ -2932,6 +2950,8 @@ local function applySnapshot(d)
     if bc then BOX_COLOR = bc end
     local sc = t2col(d.skelColor)
     if sc then SKEL_COLOR = sc end
+    local cc = t2col(d.carColor)
+    if cc then RL.car.color = cc end
 
     if type(d.ui) == "table" then
         local u = d.ui
@@ -3199,6 +3219,33 @@ do
     addSlider(fv, "Field of view", 30, 120, 1,
         function() return cfg.Fov end,
         function(v) cfg.Fov = v end, "°")
+
+    local CARCOLS = {
+        Color3.fromRGB(150, 120, 255),
+        Color3.fromRGB(180, 80, 255),
+        Color3.fromRGB(80, 139, 252),
+        Color3.fromRGB(0, 220, 255),
+        Color3.fromRGB(255, 110, 200),
+        Color3.fromRGB(80, 220, 120),
+        Color3.fromRGB(255, 70, 70),
+        Color3.fromRGB(255, 255, 255),
+    }
+    local cr = addCard(pVis.right, "Car Chams", {
+        get = function() return cfg.CarChams end,
+        set = function(v) cfg.CarChams = v end,
+    })
+    addSwatches(cr, "Color", CARCOLS, function(c)
+        RL.car.color = c
+        refreshAll()
+    end, function() return RL.car.color end)
+    addToggle(cr, "Pulse", function() return cfg.CarPulse end, function(v) cfg.CarPulse = v end, { quiet = true })
+    addToggle(cr, "Include my car", function() return cfg.CarMine end, function(v) cfg.CarMine = v end, { quiet = true })
+    addSlider(cr, "Fill opacity", 0, 100, 5,
+        function() return cfg.CarFill end,
+        function(v) cfg.CarFill = v end, "%")
+    addSlider(cr, "Range", 100, 5000, 50,
+        function() return cfg.CarRange end,
+        function(v) cfg.CarRange = v end, " studs")
 
     local k = addCard(pVis.right, "Skin and Sound")
     addStatus(k, "Skin", function()
@@ -3677,7 +3724,7 @@ do
             end)
             local pingMs = (ok and type(ping) == "number") and math.floor(ping + 0.5) or 0
             local line = fps .. " fps  ·  " .. pingMs .. " ms"
-            footR.Text = "v2.7  ·  " .. line
+            footR.Text = "v2.8  ·  " .. line
             wmLabel.Text = "RobLow  |  " .. line .. "  |  " .. #Players:GetPlayers() .. " players"
         end
         if menuOpen then
@@ -4019,6 +4066,152 @@ end
 
 RL.track(RunService.RenderStepped:Connect(ESPX.render))
 
+-- ===================== CAR CHAMS =====================
+-- translucent glowing vehicles, visible through walls. a vehicle is the outermost Model around a Seat or VehicleSeat.
+-- Roblox draws at most 31 Highlights at once and player chams use some of them, so only the nearest cars get one.
+-- [highlight rendering from the gui container | not yet confirmed on every executor]
+do
+    local CAR = RL.car
+    local MAX_CARS = 8    -- highlights used at most, nearest first. uncalibrated
+    local MAX_SIZE = 120  -- studs; a Model bigger than this on any axis is the map, not a car. uncalibrated
+    local lastPass = 0
+    local folder = nil
+    local scanning = false
+
+    local function tooBig(m)
+        local ok, size = pcall(function() return m:GetExtentsSize() end)
+        return not ok or size.X > MAX_SIZE or size.Y > MAX_SIZE or size.Z > MAX_SIZE
+    end
+
+    local function vehicleOf(seat)
+        local m = seat:FindFirstAncestorOfClass("Model")
+        if not m then return nil end
+        while m.Parent and m.Parent:IsA("Model") and not tooBig(m.Parent) do
+            m = m.Parent
+        end
+        if m:FindFirstChildOfClass("Humanoid") then return nil end
+        if tooBig(m) then return nil end
+        return m
+    end
+
+    local function modelOf(seat)
+        local m = CAR.of[seat]
+        if m == nil or (m and not m.Parent) then
+            m = vehicleOf(seat) or false
+            CAR.of[seat] = m
+        end
+        return m
+    end
+
+    local function addSeat(inst)
+        if inst:IsA("Seat") or inst:IsA("VehicleSeat") then CAR.seats[inst] = true end
+    end
+
+    -- one chunked sweep the first time it is switched on, DescendantAdded keeps it current after that
+    local function scan()
+        local n = 0
+        for _, d in ipairs(workspace:GetDescendants()) do
+            addSeat(d)
+            n = n + 1
+            if n % 3000 == 0 then task.wait() end
+        end
+    end
+    RL.track(workspace.DescendantAdded:Connect(addSeat))
+
+    local function clear()
+        for m, hl in pairs(CAR.hl) do
+            pcall(function() hl:Destroy() end)
+            CAR.hl[m] = nil
+        end
+    end
+
+    local function pass()
+        local c = cam()
+        if not c then return end
+        local camPos = c.CFrame.Position
+
+        local mine = nil
+        if not cfg.CarMine then
+            local char = LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local sp = hum and hum.SeatPart
+            if sp then mine = modelOf(sp) end
+        end
+
+        local cars, seen = {}, {}
+        for seat in pairs(CAR.seats) do
+            if not seat.Parent then
+                CAR.seats[seat] = nil
+            else
+                local m = modelOf(seat)
+                if m and m ~= mine and not seen[m] then
+                    seen[m] = true
+                    local ok, pos = pcall(function() return m:GetPivot().Position end)
+                    if ok then
+                        local d = (pos - camPos).Magnitude
+                        if d <= cfg.CarRange then cars[#cars + 1] = { m = m, d = d } end
+                    end
+                end
+            end
+        end
+        table.sort(cars, function(a, b) return a.d < b.d end)
+
+        local want = {}
+        for i = 1, math.min(#cars, MAX_CARS) do want[cars[i].m] = true end
+
+        for m, hl in pairs(CAR.hl) do
+            if not want[m] or not m.Parent then
+                pcall(function() hl:Destroy() end)
+                CAR.hl[m] = nil
+            end
+        end
+        for m in pairs(want) do
+            if not CAR.hl[m] then
+                if not folder or not folder.Parent then
+                    folder = Instance.new("Folder")
+                    folder.Name = "RobLowCar"
+                    folder.Parent = gui.Parent
+                end
+                local hl = Instance.new("Highlight")
+                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                hl.OutlineTransparency = 0
+                hl.Adornee = m
+                hl.Parent = folder
+                CAR.hl[m] = hl
+            end
+        end
+    end
+
+    RL.track(RunService.RenderStepped:Connect(function()
+        if not cfg.CarChams then
+            if next(CAR.hl) then clear() end
+            return
+        end
+        if not scanning then
+            scanning = true
+            task.spawn(scan)
+        end
+        local now = os.clock()
+        if now - lastPass >= 0.3 then
+            lastPass = now
+            pass()
+        end
+        local ft = 1 - cfg.CarFill / 100
+        if cfg.CarPulse then ft = math.clamp(ft + 0.12 * math.sin(now * 2.2), 0, 1) end
+        local outline = CAR.color:Lerp(Color3.new(1, 1, 1), 0.45)
+        for _, hl in pairs(CAR.hl) do
+            hl.FillColor = CAR.color
+            hl.OutlineColor = outline
+            hl.FillTransparency = ft
+        end
+    end))
+
+    CAR.destroy = function()
+        clear()
+        if folder then pcall(function() folder:Destroy() end) end
+    end
+end
+
 -- ===================== UNLOAD =====================
 -- called by the next execution of this script (see the top of the file)
 RL.env.RobLowUnload = function()
@@ -4037,6 +4230,7 @@ RL.env.RobLowUnload = function()
     for plr in pairs(drawings) do clearPlr(plr) end
     if fovCircle then pcall(function() fovCircle:Remove() end) end
     if ESPX.folder then pcall(function() ESPX.folder:Destroy() end) end
+    if RL.car.destroy then pcall(RL.car.destroy) end
     cfg.AntiRecoil = false
     pcall(weaponRefresh)
     pcall(tungRemove)
