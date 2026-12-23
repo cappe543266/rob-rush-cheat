@@ -18,9 +18,13 @@ local LocalPlayer = Players.LocalPlayer
 
 -- a second execution first tears the previous one down (connections, drawings, render steps, gui, skin, sky).
 -- one table on purpose: the file is close to Lua's 200-locals cap
-print("[RobLow] build 3.2-eagle starting")
 local RL = {
     conns = {},
+    logs = {},       -- ring buffer of everything the script prints, shown in the Console tab
+    index = {},      -- every setting row, for the command palette
+    coltab = setmetatable({}, { __mode = "k" }),   -- [page column Frame] = tab name
+    files = { Combat = "combat.lua", Visuals = "visuals.lua", World = "world.lua", Game = "game.lua", Settings = "settings.json", Console = "console.log" },
+    acKey = Enum.KeyCode.Unknown,   -- auto clicker toggle key, Unknown = none
     env = (type(getgenv) == "function" and getgenv()) or shared,
     -- car chams state; the logic lives near the end of the file
     car = {
@@ -34,6 +38,127 @@ function RL.track(c)
     RL.conns[#RL.conns + 1] = c
     return c
 end
+-- everything this script prints also lands in RL.logs (Console tab). print/warn are shadowed on purpose.
+RL.rawprint = print
+RL.rawwarn = warn
+function RL.log(level, ...)
+    local n = select("#", ...)
+    local parts = {}
+    for i = 1, n do
+        parts[i] = tostring((select(i, ...)))
+    end
+    local buf = RL.logs
+    buf[#buf + 1] = { t = os.date("%H:%M:%S"), level = level, text = table.concat(parts, " ") }
+    if #buf > 300 then table.remove(buf, 1) end
+    if RL.onLog then RL.onLog() end
+end
+local print = function(...)
+    RL.rawprint(...)
+    RL.log("info", ...)
+end
+local warn = function(...)
+    RL.rawwarn(...)
+    RL.log("warn", ...)
+end
+
+-- one log entry as RichText: dim timestamp, accent [Tag], level-colored message
+function RL.fmt(e)
+    local msg = (string.gsub(string.gsub(string.gsub(e.text, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"))
+    msg = (string.gsub(msg, "^%[([^%]]+)%]", '<font color="#58a6ff">[%1]</font>'))
+    local col = (e.level == "warn" and "d29922") or (e.level == "error" and "f85149") or "c9d1d9"
+    return '<font color="#6e7681">' .. e.t .. '</font> <font color="#' .. col .. '">' .. msg .. '</font>'
+end
+
+-- command palette search: every word must appear in the setting's name, card or tab; best matches first
+function RL.search(q)
+    q = string.lower(q)
+    local words = {}
+    for w in string.gmatch(q, "%S+") do words[#words + 1] = w end
+    local out = {}
+    for _, e in ipairs(RL.index) do
+        local ok = true
+        for _, w in ipairs(words) do
+            if not string.find(e.hay, w, 1, true) then
+                ok = false
+                break
+            end
+        end
+        if ok then
+            local rank = 2
+            if #words > 0 then
+                if string.sub(e.low, 1, #q) == q then
+                    rank = 0
+                elseif string.find(e.low, words[1], 1, true) then
+                    rank = 1
+                end
+            end
+            out[#out + 1] = { e = e, rank = rank }
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.rank ~= b.rank then return a.rank < b.rank end
+        return a.e.low < b.e.low
+    end)
+    return out
+end
+
+
+-- one remote argument as short text, for the remote logger
+function RL.describe(v, depth)
+    depth = depth or 0
+    local t = typeof(v)
+    if t == "string" then
+        if #v > 40 then return '"' .. string.sub(v, 1, 40) .. '"+' .. (#v - 40) end
+        return '"' .. v .. '"'
+    elseif t == "number" or t == "boolean" or t == "nil" then
+        return tostring(v)
+    elseif t == "Instance" then
+        local ok, name = pcall(function() return v:GetFullName() end)
+        return ok and name or "Instance"
+    elseif t == "table" then
+        if depth >= 1 then return "{table}" end
+        local parts, n = {}, 0
+        for k, val in pairs(v) do
+            n = n + 1
+            if n > 4 then
+                parts[#parts + 1] = "+more"
+                break
+            end
+            local key = (type(k) == "number") and "" or (tostring(k) .. "=")
+            parts[#parts + 1] = key .. RL.describe(val, depth + 1)
+        end
+        return "{" .. table.concat(parts, ", ") .. "}"
+    elseif t == "Vector3" or t == "Vector2" or t == "CFrame" or t == "Color3" or t == "EnumItem" or t == "UDim2" then
+        return tostring(v)
+    end
+    return t
+end
+
+-- one logged remote call: the line, plus a key used to drop repeats
+function RL.remoteLine(name, method, ...)
+    local args = table.pack(...)
+    local parts = {}
+    for i = 1, math.min(args.n, 6) do
+        parts[i] = RL.describe(args[i], 0)
+    end
+    if args.n > 6 then parts[#parts + 1] = "+" .. (args.n - 6) .. " more" end
+    local argText = table.concat(parts, ", ")
+    return string.format("[Remote] %s %s(%s)", name, method, argText), name .. method .. argText
+end
+
+-- first server of the public list that has a free slot and is not the current one
+function RL.pickServer(list, jobId)
+    if type(list) ~= "table" then return nil end
+    for _, srv in ipairs(list) do
+        if type(srv) == "table" and srv.id ~= jobId and type(srv.playing) == "number"
+            and type(srv.maxPlayers) == "number" and srv.playing < srv.maxPlayers then
+            return srv
+        end
+    end
+    return nil
+end
+
+print("[RobLow] build 3.4-game starting")
 if RL.env.RobLowUnload then
     local okU, errU = pcall(RL.env.RobLowUnload)
     print("[RobLow] previous run unloaded: " .. tostring(okU) .. (okU and "" or (" (" .. tostring(errU) .. ")")))
@@ -66,6 +191,11 @@ local cfg = {
     CarFill = 55,          -- percent fill opacity
     CarRange = 1500,       -- studs
     CarPulse = false,      -- slow fill breathing
+    AntiAfk = false,       -- answer the idle kick with a fake click
+    AutoClick = false,     -- click at the cursor ClickCps times per second (not while the menu is open)
+    ClickCps = 10,
+    FpsBoost = false,      -- particles, trails, shadows, post effects off, lowest quality level
+    RemoteLog = false,     -- print every FireServer / InvokeServer call to the console
     SpinSpeed = 18,
     AimAngle = 18,
     TargetVehicles = false, -- aimbot and silent aim also pick players who are seated in a vehicle
@@ -131,21 +261,21 @@ local BONES = {
 }
 
 local COL = {
-    bg          = Color3.fromRGB(12, 15, 23),
-    header      = Color3.fromRGB(14, 17, 26),
-    sidebar     = Color3.fromRGB(10, 12, 19),
-    card        = Color3.fromRGB(17, 21, 32),
-    cardHi      = Color3.fromRGB(25, 30, 44),
-    field       = Color3.fromRGB(12, 15, 23),
-    border      = Color3.fromRGB(32, 37, 52),
+    bg          = Color3.fromRGB(13, 17, 23),
+    header      = Color3.fromRGB(22, 27, 34),
+    sidebar     = Color3.fromRGB(13, 17, 23),
+    card        = Color3.fromRGB(18, 23, 30),
+    cardHi      = Color3.fromRGB(33, 38, 45),
+    field       = Color3.fromRGB(10, 13, 18),
+    border      = Color3.fromRGB(42, 48, 58),
     accent      = Color3.fromRGB(80, 139, 252),   -- sampled from the RL logo (75th pct value of opaque pixels)
-    text        = Color3.fromRGB(236, 238, 244),
-    dim         = Color3.fromRGB(142, 148, 166),
-    switchOff   = Color3.fromRGB(38, 43, 58),
-    knobOff     = Color3.fromRGB(98, 104, 122),
-    ok          = Color3.fromRGB(80, 220, 120),
-    bad         = Color3.fromRGB(255, 80, 90),
-    warn        = Color3.fromRGB(255, 180, 50),
+    text        = Color3.fromRGB(230, 237, 243),
+    dim         = Color3.fromRGB(139, 148, 158),
+    switchOff   = Color3.fromRGB(48, 54, 61),
+    knobOff     = Color3.fromRGB(110, 118, 129),
+    ok          = Color3.fromRGB(63, 185, 80),
+    bad         = Color3.fromRGB(248, 81, 73),
+    warn        = Color3.fromRGB(210, 153, 34),
 }
 
 local function cam()
@@ -1263,10 +1393,13 @@ local LIMITS = {
     Fov              = { 30, 120 },
     CarFill          = { 0, 100 },
     CarRange         = { 100, 5000 },
+    ClickCps         = { 1, 30 },
 }
 
 local CFG_DIR = "RobLow"
 local CFG_FILE = "RobLow/config.json"
+
+local FNT = { med = Enum.Font.RobotoMono, bold = Enum.Font.RobotoMono, black = Enum.Font.GothamBlack }
 
 local TI = {
     FAST = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
@@ -1698,7 +1831,7 @@ local holder = Instance.new("Frame")
 holder.Name = "Holder"
 holder.AnchorPoint = Vector2.new(0.5, 0.5)
 holder.Position = UDim2.new(0.5, 0, 0.5, 0)
-holder.Size = UDim2.new(0, 760, 0, 500)
+holder.Size = UDim2.new(0, 780, 0, 520)
 holder.BackgroundTransparency = 1
 holder.Parent = gui
 
@@ -1719,14 +1852,14 @@ main.BackgroundColor3 = COL.bg
 main.BorderSizePixel = 0
 main.GroupTransparency = 1
 main.Parent = holder
-corner(main, 10)
+corner(main, 8)
 
 local animScale = Instance.new("UIScale")
 animScale.Scale = 0.92
 animScale.Parent = main
 
--- header: logo + wordmark on the left, search, stats and minimize on the right
-local dragArea, searchBox, searchStroke, closeBtn, footR
+-- header: logo + wordmark + version, a search box that opens the palette, discord, minimize
+local dragArea, closeBtn
 do
     local header = mkFrame(main, UDim2.new(1, 0, 0, 48), nil, COL.header)
     mkFrame(header, UDim2.new(1, 0, 0, 1), UDim2.new(0, 0, 1, -1), COL.border)
@@ -1734,7 +1867,7 @@ do
     dragArea = mkFrame(header, UDim2.new(0, 224, 1, 0), nil, COL.header, 1)
 
     -- text monogram shows until (and unless) the image loads
-    local logoFallback = mkLabel(dragArea, "RL", 18, Enum.Font.GothamBlack, Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
+    local logoFallback = mkLabel(dragArea, "RL", 18, FNT.black, Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
     logoFallback.Size = UDim2.new(0, 32, 0, 32)
     logoFallback.Position = UDim2.new(0, 14, 0.5, -16)
     gradient(logoFallback, 0)
@@ -1750,67 +1883,41 @@ do
     logoImg.Parent = dragArea
     task.spawn(installLogo, logoImg, logoFallback)
 
-    local title = mkLabel(dragArea, "", 18, Enum.Font.GothamBold, COL.text)
+    local title = mkLabel(dragArea, "", 17, FNT.bold, COL.text)
     title.RichText = true
     title.TextTruncate = Enum.TextTruncate.None
-    title.Size = UDim2.new(1, -60, 1, 0)
+    title.Size = UDim2.new(0, 80, 1, 0)
     title.Position = UDim2.new(0, 54, 0, 0)
     onAccent(function()
         title.Text = 'Rob<font color="#' .. COL.accent:ToHex() .. '">Low</font>'
     end)
 
-    searchBox = Instance.new("TextBox")
-    searchBox.Size = UDim2.new(0, 190, 0, 28)
-    searchBox.Position = UDim2.new(0, 236, 0.5, -14)
-    searchBox.BackgroundColor3 = COL.field
-    searchBox.BorderSizePixel = 0
-    searchBox.Text = ""
-    searchBox.PlaceholderText = "Search features"
-    searchBox.PlaceholderColor3 = COL.dim
-    searchBox.TextColor3 = COL.text
-    searchBox.TextSize = 12
-    searchBox.Font = Enum.Font.GothamMedium
-    searchBox.TextXAlignment = Enum.TextXAlignment.Left
-    searchBox.ClearTextOnFocus = false
-    searchBox.Parent = header
-    corner(searchBox, 7)
-    searchStroke = stroke(searchBox)
-    do
-        local pad = Instance.new("UIPadding")
-        pad.PaddingLeft = UDim.new(0, 12)
-        pad.PaddingRight = UDim.new(0, 12)
-        pad.Parent = searchBox
-    end
-    searchBox.Focused:Connect(function()
-        tween(searchStroke, TI.FAST, { Color = COL.accent })
-    end)
-    searchBox.FocusLost:Connect(function()
-        tween(searchStroke, TI.FAST, { Color = COL.border })
-    end)
+    local ver = mkFrame(dragArea, UDim2.new(0, 42, 0, 18), UDim2.new(0, 144, 0.5, -9), COL.field)
+    corner(ver, 9)
+    stroke(ver)
+    mkLabel(ver, "v3.4", 10, FNT.med, COL.dim, Enum.TextXAlignment.Center)
 
-    footR = mkLabel(header, "", 12, Enum.Font.GothamMedium, COL.dim, Enum.TextXAlignment.Right)
-    footR.Size = UDim2.new(0, 240, 1, 0)
-    footR.Position = UDim2.new(1, -340, 0, 0)
-
-    closeBtn = Instance.new("TextButton")
-    closeBtn.Size = UDim2.new(0, 30, 0, 28)
-    closeBtn.Position = UDim2.new(1, -46, 0.5, -14)
-    closeBtn.BackgroundColor3 = COL.field
-    closeBtn.BorderSizePixel = 0
-    closeBtn.AutoButtonColor = false
-    closeBtn.Text = "–"
-    closeBtn.Font = Enum.Font.GothamBold
-    closeBtn.TextSize = 16
-    closeBtn.TextColor3 = COL.text
-    closeBtn.Parent = header
-    corner(closeBtn, 7)
-    stroke(closeBtn)
-    closeBtn.MouseEnter:Connect(function()
-        tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.cardHi })
-    end)
-    closeBtn.MouseLeave:Connect(function()
-        tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.field })
-    end)
+    -- looks like a search field, opens the command palette
+    local launcher = Instance.new("TextButton")
+    launcher.Size = UDim2.new(0, 300, 0, 28)
+    launcher.Position = UDim2.new(0, 240, 0.5, -14)
+    launcher.BackgroundColor3 = COL.field
+    launcher.BorderSizePixel = 0
+    launcher.AutoButtonColor = false
+    launcher.Text = ""
+    launcher.Parent = header
+    corner(launcher, 6)
+    local lStroke = stroke(launcher)
+    local lText = mkLabel(launcher, "Search features...", 12, FNT.med, COL.dim)
+    lText.Size = UDim2.new(1, -80, 1, 0)
+    lText.Position = UDim2.new(0, 12, 0, 0)
+    local kbd = mkFrame(launcher, UDim2.new(0, 52, 0, 18), UDim2.new(1, -60, 0.5, -9), COL.header)
+    corner(kbd, 4)
+    stroke(kbd)
+    mkLabel(kbd, "Ctrl K", 10, FNT.med, COL.dim, Enum.TextXAlignment.Center)
+    launcher.MouseEnter:Connect(function() tween(lStroke, TI.FAST, { Color = COL.accent }) end)
+    launcher.MouseLeave:Connect(function() tween(lStroke, TI.FAST, { Color = COL.border }) end)
+    RL.launcher = launcher
 
     -- discord icon, left of the minimize button. its click handler is wired further down, once notify exists
     local discordBtn = Instance.new("TextButton")
@@ -1821,10 +1928,10 @@ do
     discordBtn.AutoButtonColor = false
     discordBtn.Text = ""
     discordBtn.Parent = header
-    corner(discordBtn, 7)
+    corner(discordBtn, 6)
     stroke(discordBtn)
 
-    local dFallback = mkLabel(discordBtn, "D", 13, Enum.Font.GothamBold, COL.text, Enum.TextXAlignment.Center)
+    local dFallback = mkLabel(discordBtn, "D", 13, FNT.bold, COL.text, Enum.TextXAlignment.Center)
     local dIcon = Instance.new("ImageLabel")
     dIcon.Size = UDim2.new(0, 18, 0, 18)
     dIcon.Position = UDim2.new(0.5, -9, 0.5, -9)
@@ -1848,29 +1955,42 @@ do
     end)
     RL.discordBtn = discordBtn
 
+    closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 30, 0, 28)
+    closeBtn.Position = UDim2.new(1, -46, 0.5, -14)
+    closeBtn.BackgroundColor3 = COL.field
+    closeBtn.BorderSizePixel = 0
+    closeBtn.AutoButtonColor = false
+    closeBtn.Text = "–"
+    closeBtn.Font = FNT.bold
+    closeBtn.TextSize = 16
+    closeBtn.TextColor3 = COL.text
+    closeBtn.Parent = header
+    corner(closeBtn, 6)
+    stroke(closeBtn)
+    closeBtn.MouseEnter:Connect(function()
+        tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.cardHi })
+    end)
+    closeBtn.MouseLeave:Connect(function()
+        tween(closeBtn, TI.FAST, { BackgroundColor3 = COL.field })
+    end)
+
     local topLine = mkFrame(main, UDim2.new(1, 0, 0, 2), nil, Color3.new(1, 1, 1))
     topLine.ZIndex = 6
     gradient(topLine, 0)
 end
 
--- sidebar: icon + label per tab, accent bar on the active one
-local sidebar = mkFrame(main, UDim2.new(0, 150, 1, -48), UDim2.new(0, 0, 0, 48), COL.bg, 1)
+-- sidebar: tabs are named like files
+local sidebar = mkFrame(main, UDim2.new(0, 164, 1, -72), UDim2.new(0, 0, 0, 48), COL.bg, 1)
 mkFrame(sidebar, UDim2.new(0, 1, 1, 0), UDim2.new(1, -1, 0, 0), COL.border)
 
 local tabPill = mkFrame(sidebar, UDim2.new(0, 3, 0, 18), UDim2.new(0, 0, 0, 24), COL.accent)
 corner(tabPill, 2)
 gradient(tabPill, 90)
 
-local footL = mkLabel(sidebar, "", 10, Enum.Font.GothamMedium, COL.dim)
-footL.Size = UDim2.new(1, -28, 0, 44)
-footL.Position = UDim2.new(0, 14, 1, -118)
-footL.TextWrapped = true
-footL.TextTruncate = Enum.TextTruncate.None
-footL.TextYAlignment = Enum.TextYAlignment.Bottom
-
 do
     local userCard = mkFrame(sidebar, UDim2.new(1, -16, 0, 52), UDim2.new(0, 8, 1, -60), COL.card)
-    corner(userCard, 10)
+    corner(userCard, 8)
     stroke(userCard)
 
     local avatar = Instance.new("ImageLabel")
@@ -1882,10 +2002,10 @@ do
     avatar.Parent = userCard
     corner(avatar, 99)
 
-    local userName = mkLabel(userCard, LocalPlayer.DisplayName, 12, Enum.Font.GothamBold, COL.text)
+    local userName = mkLabel(userCard, LocalPlayer.DisplayName, 12, FNT.bold, COL.text)
     userName.Size = UDim2.new(1, -58, 0, 16)
     userName.Position = UDim2.new(0, 52, 0, 10)
-    local userSub = mkLabel(userCard, "@" .. LocalPlayer.Name, 10, Enum.Font.GothamMedium, COL.dim)
+    local userSub = mkLabel(userCard, "@" .. LocalPlayer.Name, 10, FNT.med, COL.dim)
     userSub.Size = UDim2.new(1, -58, 0, 14)
     userSub.Position = UDim2.new(0, 52, 0, 27)
 
@@ -1898,13 +2018,29 @@ do
     end)
 end
 
-local pagesHolder = mkFrame(main, UDim2.new(1, -150, 1, -48), UDim2.new(0, 150, 0, 48), COL.bg, 1)
+local pagesHolder = mkFrame(main, UDim2.new(1, -164, 1, -72), UDim2.new(0, 164, 0, 48), COL.bg, 1)
 pagesHolder.ClipsDescendants = true
+
+-- status bar: hook state dot + key hints on the left, version and perf on the right
+local footL, footR
+do
+    local bar = mkFrame(main, UDim2.new(1, 0, 0, 24), UDim2.new(0, 0, 1, -24), COL.header)
+    mkFrame(bar, UDim2.new(1, 0, 0, 1), nil, COL.border)
+    local dot = mkFrame(bar, UDim2.new(0, 7, 0, 7), UDim2.new(0, 12, 0.5, -3), COL.dim)
+    corner(dot, 4)
+    RL.statusDot = dot
+    footL = mkLabel(bar, "", 11, FNT.med, COL.dim)
+    footL.Size = UDim2.new(0.64, -28, 1, 0)
+    footL.Position = UDim2.new(0, 28, 0, 0)
+    footR = mkLabel(bar, "", 11, FNT.med, COL.dim, Enum.TextXAlignment.Right)
+    footR.Size = UDim2.new(0.36, -14, 1, 0)
+    footR.Position = UDim2.new(0.64, 0, 0, 0)
+end
 
 -- animated gradient border, on top of everything
 local borderGrad
 do
-    local _, bs = insetBorder(main, 9, Color3.new(1, 1, 1), 1.5)
+    local _, bs = insetBorder(main, 7, Color3.new(1, 1, 1), 1.5)
     borderGrad = gradient(bs, 0)
 end
 
@@ -1950,10 +2086,10 @@ local function notify(title, text, col, force)
 
     local bar = mkFrame(t, UDim2.new(0, 3, 1, -16), UDim2.new(0, 9, 0, 8), col or COL.accent)
     corner(bar, 2)
-    local tl = mkLabel(t, title, 12, Enum.Font.GothamBold, COL.text)
+    local tl = mkLabel(t, title, 12, FNT.bold, COL.text)
     tl.Size = UDim2.new(1, -30, 0, 16)
     tl.Position = UDim2.new(0, 22, 0, 7)
-    local tx = mkLabel(t, text or "", 11, Enum.Font.GothamMedium, COL.dim)
+    local tx = mkLabel(t, text or "", 11, FNT.med, COL.dim)
     tx.Size = UDim2.new(1, -30, 0, 14)
     tx.Position = UDim2.new(0, 22, 0, 25)
 
@@ -2026,7 +2162,7 @@ do
     pad.PaddingRight = UDim.new(0, 12)
     pad.Parent = wm
 end
-local wmLabel = mkLabel(wm, "RobLow", 12, Enum.Font.GothamBold, COL.text)
+local wmLabel = mkLabel(wm, "RobLow", 12, FNT.bold, COL.text)
 wmLabel.Size = UDim2.new(0, 0, 1, 0)
 wmLabel.AutomaticSize = Enum.AutomaticSize.X
 wmLabel.TextTruncate = Enum.TextTruncate.None
@@ -2099,6 +2235,16 @@ local function mkIcon(parent, kind)
         ring(1, 1, 16, 16, 8, 1.5)
         ring(5, 1, 8, 16, 4, 1.5)
         fill(1, 8.25, 16, 1.5)
+    elseif kind == "game" then
+        ring(0, 3, 18, 12, 5, 1.5)
+        fill(3.5, 8.25, 6, 1.5)
+        fill(5.75, 6, 1.5, 6)
+        fill(11.5, 7, 2, 2, 1)
+        fill(14, 9.5, 2, 2, 1)
+    elseif kind == "console" then
+        ring(0, 2, 18, 14, 3, 1.5)
+        fill(4, 6.25, 4, 1.5)
+        fill(4, 10.25, 9, 1.5)
     else
         fill(0, 3, 18, 1.5)
         fill(0, 8.25, 18, 1.5)
@@ -2113,7 +2259,8 @@ local function mkIcon(parent, kind)
     end
 end
 
-local function addTab(name, sub, kind)
+-- plain = true makes the page a bare Frame (no columns, no scrolling) for custom content
+local function addTab(name, sub, kind, plain)
     local idx = #tabOrder + 1
     tabOrder[idx] = name
     local y = 14 + (idx - 1) * 42
@@ -2127,50 +2274,64 @@ local function addTab(name, sub, kind)
     btn.AutoButtonColor = false
     btn.Text = ""
     btn.Parent = sidebar
-    corner(btn, 8)
+    corner(btn, 6)
 
     local setIcon = mkIcon(btn, kind)
-    local lab = mkLabel(btn, name, 13, Enum.Font.GothamMedium, COL.dim)
+    local lab = mkLabel(btn, RL.files[name] or string.lower(name), 12, FNT.med, COL.dim)
     lab.Size = UDim2.new(1, -46, 1, 0)
     lab.Position = UDim2.new(0, 42, 0, 0)
 
-    local sf = Instance.new("ScrollingFrame")
-    sf.Size = UDim2.new(1, 0, 1, 0)
-    sf.BackgroundTransparency = 1
-    sf.BorderSizePixel = 0
-    sf.ScrollBarThickness = 3
-    sf.ScrollingDirection = Enum.ScrollingDirection.Y
-    sf.CanvasSize = UDim2.new(0, 0, 0, 0)
-    sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    sf.Visible = false
-    sf.Parent = pagesHolder
-    onAccent(function() sf.ScrollBarImageColor3 = COL.accent end)
-    local pad = Instance.new("UIPadding")
-    pad.PaddingLeft = UDim.new(0, 12)
-    pad.PaddingRight = UDim.new(0, 14)
-    pad.PaddingTop = UDim.new(0, 12)
-    pad.PaddingBottom = UDim.new(0, 14)
-    pad.Parent = sf
+    local sf
+    local left, right
+    if plain then
+        sf = Instance.new("Frame")
+        sf.BackgroundTransparency = 1
+        sf.BorderSizePixel = 0
+        sf.Size = UDim2.new(1, 0, 1, 0)
+        sf.Visible = false
+        sf.Parent = pagesHolder
+    else
+        sf = Instance.new("ScrollingFrame")
+        sf.Size = UDim2.new(1, 0, 1, 0)
+        sf.BackgroundTransparency = 1
+        sf.BorderSizePixel = 0
+        sf.ScrollBarThickness = 3
+        sf.ScrollingDirection = Enum.ScrollingDirection.Y
+        sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+        sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        sf.Visible = false
+        sf.Parent = pagesHolder
+        onAccent(function() sf.ScrollBarImageColor3 = COL.accent end)
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0, 12)
+        pad.PaddingRight = UDim.new(0, 14)
+        pad.PaddingTop = UDim.new(0, 12)
+        pad.PaddingBottom = UDim.new(0, 14)
+        pad.Parent = sf
 
-    local function column(xScale, xOff)
-        local col = Instance.new("Frame")
-        col.Size = UDim2.new(0.5, -6, 0, 0)
-        col.Position = UDim2.new(xScale, xOff, 0, 0)
-        col.AutomaticSize = Enum.AutomaticSize.Y
-        col.BackgroundTransparency = 1
-        col.Parent = sf
-        local lay = Instance.new("UIListLayout")
-        lay.Padding = UDim.new(0, 10)
-        lay.SortOrder = Enum.SortOrder.LayoutOrder
-        lay.Parent = col
-        return col
+        local function column(xScale, xOff)
+            local col = Instance.new("Frame")
+            col.Size = UDim2.new(0.5, -6, 0, 0)
+            col.Position = UDim2.new(xScale, xOff, 0, 0)
+            col.AutomaticSize = Enum.AutomaticSize.Y
+            col.BackgroundTransparency = 1
+            col.Parent = sf
+            local lay = Instance.new("UIListLayout")
+            lay.Padding = UDim.new(0, 10)
+            lay.SortOrder = Enum.SortOrder.LayoutOrder
+            lay.Parent = col
+            RL.coltab[col] = name
+            return col
+        end
+        left = column(0, 0)
+        right = column(0.5, 6)
     end
 
     local entry = {
         frame = sf, btn = btn, lab = lab, setIcon = setIcon,
         y = y, sub = sub or "",
-        left = column(0, 0),
-        right = column(0.5, 6),
+        left = left,
+        right = right,
     }
     pages[name] = entry
 
@@ -2233,13 +2394,14 @@ end
 
 -- master = { get, set, text?, chip?, quiet? } puts the feature's own switch in the card header
 local function addCard(col, titleText, master)
+    local tab = RL.coltab[col]
     local frame = Instance.new("Frame")
     frame.Size = UDim2.new(1, 0, 0, 0)
     frame.AutomaticSize = Enum.AutomaticSize.Y
     frame.BackgroundColor3 = COL.card
     frame.BorderSizePixel = 0
     frame.Parent = col
-    corner(frame, 8)
+    corner(frame, 6)
     stroke(frame)
 
     local lay = Instance.new("UIListLayout")
@@ -2247,21 +2409,23 @@ local function addCard(col, titleText, master)
     lay.Parent = frame
 
     local head = Instance.new("TextButton")
-    head.Size = UDim2.new(1, 0, 0, 46)
+    head.Size = UDim2.new(1, 0, 0, 44)
     head.BackgroundTransparency = 1
     head.Text = ""
     head.AutoButtonColor = false
     head.LayoutOrder = 0
     head.Parent = frame
 
-    local t = mkLabel(head, string.upper(titleText), 11, Enum.Font.GothamBold, COL.text)
+    local low = string.lower(titleText)
+    local t = mkLabel(head, "", 12, FNT.bold, COL.text)
+    t.RichText = true
     t.Size = UDim2.new(0, 0, 0, 16)
     t.AutomaticSize = Enum.AutomaticSize.X
-    t.Position = UDim2.new(0, 14, 0, 15)
+    t.Position = UDim2.new(0, 14, 0.5, -8)
     t.TextTruncate = Enum.TextTruncate.None
-    local ul = mkFrame(t, UDim2.new(1, 0, 0, 2), UDim2.new(0, 0, 1, 3), COL.accent)
-    corner(ul, 1)
-    onAccent(function() ul.BackgroundColor3 = COL.accent end)
+    onAccent(function()
+        t.Text = '<font color="#' .. COL.accent:ToHex() .. '">//</font> ' .. low
+    end)
 
     if master then
         mkSwitch(head, UDim2.new(1, -54, 0.5, -10), master.get, master.set, function(v)
@@ -2273,9 +2437,10 @@ local function addCard(col, titleText, master)
             local chip = mkFrame(head, UDim2.new(0, 40, 0, 18), UDim2.new(1, -(54 + 8 + 40), 0.5, -9), COL.field)
             corner(chip, 4)
             stroke(chip)
-            mkLabel(chip, master.chip, 10, Enum.Font.GothamBold, COL.dim, Enum.TextXAlignment.Center)
+            mkLabel(chip, master.chip, 10, FNT.bold, COL.dim, Enum.TextXAlignment.Center)
         end
     end
+    mkFrame(head, UDim2.new(1, -28, 0, 1), UDim2.new(0, 14, 1, -1), COL.border)
 
     local body = Instance.new("Frame")
     body.Size = UDim2.new(1, 0, 0, 0)
@@ -2298,28 +2463,28 @@ local function addCard(col, titleText, master)
         body.Visible = not body.Visible
     end)
 
-    local card = { frame = frame, body = body, rows = {} }
+    local card = { frame = frame, body = body, rows = {}, tab = tab, title = titleText }
+    if tab then
+        RL.index[#RL.index + 1] = {
+            label = titleText, low = low, tab = tab, card = titleText, row = head,
+            hay = low .. " " .. string.lower(tab),
+        }
+    end
     cards[#cards + 1] = card
     return card
 end
 
+-- every setting row also goes into the palette index
 local function regRow(card, frame, text)
     card.rows[#card.rows + 1] = { frame = frame, text = string.lower(text) }
-end
-
-local function applySearch()
-    local q = string.lower(searchBox.Text)
-    for _, c in ipairs(cards) do
-        local any = false
-        for _, r in ipairs(c.rows) do
-            local show = (q == "") or (string.find(r.text, q, 1, true) ~= nil)
-            r.frame.Visible = show
-            if show then any = true end
-        end
-        c.frame.Visible = any or q == ""
+    if card.tab then
+        local low = string.lower(text)
+        RL.index[#RL.index + 1] = {
+            label = text, low = low, tab = card.tab, card = card.title, row = frame,
+            hay = low .. " " .. string.lower(card.title) .. " " .. string.lower(card.tab),
+        }
     end
 end
-searchBox:GetPropertyChangedSignal("Text"):Connect(applySearch)
 
 -- toggle row. opts.chip = "MB2", opts.swatch = { get = fn, cycle = fn }, opts.quiet = no toast
 local function addToggle(card, text, get, set, opts)
@@ -2334,7 +2499,7 @@ local function addToggle(card, text, get, set, opts)
     row.Parent = card.body
     corner(row, 6)
 
-    local lab = mkLabel(row, text, 13, Enum.Font.GothamMedium, COL.dim)
+    local lab = mkLabel(row, text, 12, FNT.med, COL.dim)
     lab.Position = UDim2.new(0, 8, 0, 0)
 
     local x = 48
@@ -2359,7 +2524,7 @@ local function addToggle(card, text, get, set, opts)
         local chip = mkFrame(row, UDim2.new(0, 40, 0, 18), UDim2.new(1, -x, 0.5, -9), COL.field)
         corner(chip, 4)
         stroke(chip)
-        mkLabel(chip, opts.chip, 10, Enum.Font.GothamBold, COL.dim, Enum.TextXAlignment.Center)
+        mkLabel(chip, opts.chip, 10, FNT.bold, COL.dim, Enum.TextXAlignment.Center)
     end
 
     lab.Size = UDim2.new(1, -(x + 16), 1, 0)
@@ -2398,7 +2563,7 @@ local function addSlider(card, text, minV, maxV, step, get, set, suffix)
     row.BackgroundTransparency = 1
     row.Parent = card.body
 
-    local lab = mkLabel(row, text, 12, Enum.Font.GothamMedium, COL.dim)
+    local lab = mkLabel(row, text, 12, FNT.med, COL.dim)
     lab.Size = UDim2.new(0.6, 0, 0, 20)
     lab.Position = UDim2.new(0, 8, 0, 0)
 
@@ -2407,9 +2572,9 @@ local function addSlider(card, text, minV, maxV, step, get, set, suffix)
     valBox.Position = UDim2.new(1, -104, 0, 0)
     valBox.BackgroundTransparency = 1
     valBox.Text = ""
-    valBox.Font = Enum.Font.GothamBold
+    valBox.Font = FNT.bold
     valBox.TextSize = 12
-    valBox.TextColor3 = COL.text
+    valBox.TextColor3 = Color3.fromRGB(121, 192, 255)
     valBox.TextXAlignment = Enum.TextXAlignment.Right
     valBox.ClearTextOnFocus = false
     valBox.Parent = row
@@ -2504,7 +2669,7 @@ local function addDropdown(card, text, getNames, getIndex, onPick)
     row.ClipsDescendants = true
     row.Parent = card.body
 
-    local lab = mkLabel(row, text, 13, Enum.Font.GothamMedium, COL.dim)
+    local lab = mkLabel(row, text, 12, FNT.med, COL.dim)
     lab.Size = UDim2.new(1, -(W + 14), 0, BASE)
     lab.Position = UDim2.new(0, 8, 0, 0)
 
@@ -2519,11 +2684,11 @@ local function addDropdown(card, text, getNames, getIndex, onPick)
     corner(box, 6)
     local boxStroke = stroke(box)
 
-    local valLab = mkLabel(box, "", 12, Enum.Font.GothamMedium, COL.text)
+    local valLab = mkLabel(box, "", 12, FNT.med, Color3.fromRGB(165, 214, 255))
     valLab.Size = UDim2.new(1, -30, 1, 0)
     valLab.Position = UDim2.new(0, 10, 0, 0)
 
-    local chev = mkLabel(box, "v", 11, Enum.Font.GothamBold, COL.dim, Enum.TextXAlignment.Center)
+    local chev = mkLabel(box, "v", 11, FNT.bold, COL.dim, Enum.TextXAlignment.Center)
     chev.Size = UDim2.new(0, 22, 1, 0)
     chev.Position = UDim2.new(1, -24, 0, 0)
 
@@ -2556,7 +2721,7 @@ local function addDropdown(card, text, getNames, getIndex, onPick)
             b.Position = UDim2.new(0, 0, 0, (i - 1) * 26)
             b.BackgroundTransparency = 1
             b.Text = "  " .. n
-            b.Font = Enum.Font.GothamMedium
+            b.Font = FNT.med
             b.TextSize = 12
             b.TextXAlignment = Enum.TextXAlignment.Left
             b.TextColor3 = (i == cur) and COL.accent or COL.text
@@ -2604,13 +2769,13 @@ local function addDropdown(card, text, getNames, getIndex, onPick)
     return valLab
 end
 
-local function addKeybind(card, text, get, set, onChange)
+local function addKeybind(card, text, get, set, onChange, clearable)
     local row = Instance.new("Frame")
     row.Size = UDim2.new(1, 0, 0, 36)
     row.BackgroundTransparency = 1
     row.Parent = card.body
 
-    local lab = mkLabel(row, text, 13, Enum.Font.GothamMedium, COL.dim)
+    local lab = mkLabel(row, text, 12, FNT.med, COL.dim)
     lab.Size = UDim2.new(1, -120, 1, 0)
     lab.Position = UDim2.new(0, 8, 0, 0)
 
@@ -2620,16 +2785,16 @@ local function addKeybind(card, text, get, set, onChange)
     btn.BackgroundColor3 = COL.field
     btn.BorderSizePixel = 0
     btn.AutoButtonColor = false
-    btn.Font = Enum.Font.GothamBold
+    btn.Font = FNT.bold
     btn.TextSize = 11
-    btn.TextColor3 = COL.text
+    btn.TextColor3 = Color3.fromRGB(210, 168, 255)
     btn.Text = ""
     btn.Parent = row
     corner(btn, 6)
     local bs = stroke(btn)
 
     local function render()
-        btn.Text = get().Name
+        btn.Text = (get() == Enum.KeyCode.Unknown) and "None" or get().Name
         bs.Color = COL.border
     end
     renderers[#renderers + 1] = render
@@ -2640,7 +2805,10 @@ local function addKeybind(card, text, get, set, onChange)
         bs.Color = COL.accent
         rebinding = function(kc)
             rebinding = nil
-            if kc and kc ~= Enum.KeyCode.Escape and kc ~= Enum.KeyCode.Unknown then
+            if clearable and kc == Enum.KeyCode.Backspace then
+                set(Enum.KeyCode.Unknown)
+                if onChange then onChange() end
+            elseif kc and kc ~= Enum.KeyCode.Escape and kc ~= Enum.KeyCode.Unknown then
                 set(kc)
                 if onChange then onChange() end
             end
@@ -2659,7 +2827,7 @@ local function addButton(card, text, fn)
     b.BorderSizePixel = 0
     b.AutoButtonColor = false
     b.Text = text
-    b.Font = Enum.Font.GothamMedium
+    b.Font = FNT.med
     b.TextSize = 12
     b.TextColor3 = COL.text
     b.Parent = card.body
@@ -2690,7 +2858,7 @@ local function addSwatches(card, text, colors, onPick, getCur)
     row.BackgroundTransparency = 1
     row.Parent = card.body
 
-    local lab = mkLabel(row, text, 12, Enum.Font.GothamMedium, COL.dim)
+    local lab = mkLabel(row, text, 12, FNT.med, COL.dim)
     lab.Size = UDim2.new(1, -16, 0, 18)
     lab.Position = UDim2.new(0, 8, 0, 0)
 
@@ -2732,7 +2900,7 @@ local function addStatus(card, text, fn)
     row.BackgroundTransparency = 1
     row.Parent = card.body
 
-    local lab = mkLabel(row, text, 12, Enum.Font.GothamMedium, COL.dim)
+    local lab = mkLabel(row, text, 12, FNT.med, COL.dim)
     lab.Size = UDim2.new(1, -110, 1, 0)
     lab.Position = UDim2.new(0, 8, 0, 0)
 
@@ -2743,7 +2911,7 @@ local function addStatus(card, text, fn)
     pill.AnchorPoint = Vector2.new(1, 0)
     pill.BackgroundColor3 = COL.field
     pill.BorderSizePixel = 0
-    pill.Font = Enum.Font.GothamBold
+    pill.Font = FNT.bold
     pill.TextSize = 11
     pill.TextColor3 = COL.dim
     pill.Text = ""
@@ -2768,7 +2936,7 @@ end
 
 -- ---- footer / hints ----
 local function updateHints()
-    footL.Text = "HOLD RMB aim  ·  " .. uiCfg.MenuKey.Name .. " menu  ·  " .. SKY.CycleKey.Name .. " next sky"
+    footL.Text = "hooks  ·  RMB aim  ·  " .. uiCfg.MenuKey.Name .. " menu  ·  " .. SKY.CycleKey.Name .. " next sky  ·  Ctrl+K search"
 end
 
 -- ---- config snapshot / apply ----
@@ -2790,6 +2958,7 @@ local function cfgSnapshot()
         Watermark = uiCfg.Watermark,
         Rainbow = uiCfg.Rainbow,
         Scale = uiCfg.Scale,
+        ClickKey = RL.acKey.Name,
     }
     return d
 end
@@ -2830,6 +2999,8 @@ local function applySnapshot(d)
         if mk then uiCfg.MenuKey = mk end
         local sk = keyByName(u.SkyKey)
         if sk then SKY.CycleKey = sk end
+        local ck = keyByName(u.ClickKey)
+        if ck then RL.acKey = ck end
         if type(u.Notify) == "boolean" then uiCfg.Notify = u.Notify end
         if type(u.Watermark) == "boolean" then uiCfg.Watermark = u.Watermark end
         if type(u.Rainbow) == "boolean" then uiCfg.Rainbow = u.Rainbow end
@@ -2938,7 +3109,9 @@ end
 local pCombat = addTab("Combat", "aimbot, spinbot and silent aim", "combat")
 local pVis = addTab("Visuals", "ESP, skin and sound", "eye")
 local pWorld = addTab("World", "sky changer", "globe")
+local pGame = addTab("Game", "utilities, session and network tools", "game")
 local pSet = addTab("Settings", "interface, theme and config", "sliders")
+addTab("Console", "script log", "console", true)
 
 -- Combat
 do
@@ -3164,6 +3337,72 @@ do
     end)
 end
 
+-- Game
+do
+    local aa = addCard(pGame.left, "Anti AFK", {
+        get = function() return cfg.AntiAfk end,
+        set = function(v) cfg.AntiAfk = v end,
+    })
+    addStatus(aa, "Idle kick guard", function()
+        if cfg.AntiAfk then return "armed", COL.ok end
+        return "off", COL.dim
+    end)
+
+    local ac = addCard(pGame.left, "Auto Clicker", {
+        get = function() return cfg.AutoClick end,
+        set = function(v) cfg.AutoClick = v end,
+    })
+    addSlider(ac, "Clicks per second", 1, 30, 1,
+        function() return cfg.ClickCps end,
+        function(v) cfg.ClickCps = v end)
+    addKeybind(ac, "Toggle key",
+        function() return RL.acKey end,
+        function(kc) RL.acKey = kc end, nil, true)
+    addStatus(ac, "Click method", function()
+        return (RL.clickMethod and RL.clickMethod()) or "unknown", COL.dim
+    end)
+
+    local fb = addCard(pGame.left, "FPS Boost", {
+        get = function() return cfg.FpsBoost end,
+        set = function(v) cfg.FpsBoost = v end,
+    })
+    addStatus(fb, "Effects off", function()
+        if cfg.FpsBoost then return "active", COL.ok end
+        return "off", COL.dim
+    end)
+
+    local ss = addCard(pGame.right, "Session")
+    addStatus(ss, "Server id", function()
+        local id = tostring(game.JobId)
+        return id == "" and "studio" or string.sub(id, 1, 8), COL.dim
+    end)
+    addButton(ss, "Rejoin this server", function()
+        if RL.rejoin then RL.rejoin() end
+    end)
+    addButton(ss, "Server hop", function()
+        if RL.hop then RL.hop() end
+    end)
+
+    local rl = addCard(pGame.right, "Remote Logger", {
+        get = function() return cfg.RemoteLog end,
+        set = function(v)
+            cfg.RemoteLog = v
+            if v and RL.remoteInstall and not RL.remoteInstall() then
+                notify("Remote Logger", "hooks unavailable on this executor", COL.bad, true)
+            end
+        end,
+    })
+    addStatus(rl, "Hook", function()
+        if RL.remoteState then return RL.remoteState() end
+        return "off", COL.dim
+    end)
+    addButton(rl, "Open console", function() selectTab("Console") end)
+    addButton(rl, "Clear console", function()
+        for k in pairs(RL.logs) do RL.logs[k] = nil end
+        if RL.onLog then RL.onLog() end
+    end)
+end
+
 -- Settings
 do
     local i = addCard(pSet.left, "Interface")
@@ -3238,7 +3477,7 @@ end
     mkFrame(head, UDim2.new(1, 0, 0, 1), UDim2.new(0, 0, 1, -1), COL.border)
 
     local dragZone = mkFrame(head, UDim2.new(1, -50, 1, 0), nil, COL.bg, 1)
-    local title = mkLabel(dragZone, "Skin Changer", 13, Enum.Font.GothamBold, COL.accent)
+    local title = mkLabel(dragZone, "Skin Changer", 13, FNT.bold, COL.accent)
     title.Size = UDim2.new(0, 130, 1, 0)
     title.Position = UDim2.new(0, 14, 0, 0)
     onAccent(function() title.TextColor3 = COL.accent end)
@@ -3251,7 +3490,7 @@ end
         b.BackgroundTransparency = 1
         b.AutoButtonColor = false
         b.Text = n
-        b.Font = Enum.Font.GothamMedium
+        b.Font = FNT.med
         b.TextSize = 12
         b.TextColor3 = COL.dim
         b.Parent = head
@@ -3269,7 +3508,7 @@ end
     closeW.BorderSizePixel = 0
     closeW.AutoButtonColor = false
     closeW.Text = "X"
-    closeW.Font = Enum.Font.GothamBold
+    closeW.Font = FNT.bold
     closeW.TextSize = 12
     closeW.TextColor3 = COL.dim
     closeW.Parent = head
@@ -3294,7 +3533,7 @@ end
     search.PlaceholderColor3 = COL.dim
     search.TextColor3 = COL.text
     search.TextSize = 12
-    search.Font = Enum.Font.GothamMedium
+    search.Font = FNT.med
     search.TextXAlignment = Enum.TextXAlignment.Left
     search.ClearTextOnFocus = false
     search.Parent = gridPage
@@ -3344,7 +3583,7 @@ end
         pad.PaddingTop = UDim.new(0, 14)
         pad.Parent = adjustPage
     end
-    local adjustHint = mkLabel(adjustPage, "", 12, Enum.Font.GothamMedium, COL.dim)
+    local adjustHint = mkLabel(adjustPage, "", 12, FNT.med, COL.dim)
     adjustHint.Size = UDim2.new(1, 0, 0, 20)
     adjustHint.LayoutOrder = 0
 
@@ -3424,7 +3663,7 @@ end
         cardStrokes[i] = stroke(btn, COL.border, 1)
 
         -- letters sit behind the thumbnail, so a thumbnail that fails to load still leaves a readable card
-        local ini = mkLabel(btn, e.id == 0 and "OFF" or initials(e.name), 22, Enum.Font.GothamBold,
+        local ini = mkLabel(btn, e.id == 0 and "OFF" or initials(e.name), 22, FNT.bold,
             Color3.fromRGB(70, 72, 82), Enum.TextXAlignment.Center)
         ini.Size = UDim2.new(1, 0, 0, 100)
         ini.Position = UDim2.new(0, 0, 0, 5)
@@ -3440,7 +3679,7 @@ end
             img.Parent = btn
         end
 
-        local nameL = mkLabel(btn, e.name, 11, Enum.Font.GothamMedium, COL.text, Enum.TextXAlignment.Center)
+        local nameL = mkLabel(btn, e.name, 11, FNT.med, COL.text, Enum.TextXAlignment.Center)
         nameL.Size = UDim2.new(1, -8, 0, 28)
         nameL.Position = UDim2.new(0, 4, 0, 108)
         nameL.TextWrapped = true
@@ -3549,6 +3788,325 @@ end
     setTab("Outfit")
 end)()
 
+-- ---- command palette ----
+-- Ctrl+K (or a click on the header search box) opens a prompt that finds any setting by name and jumps to it.
+;(function()
+    local MAXR, ROWH = 8, 34
+    local isOpen = false
+    local results, sel = {}, 1
+    local restyle, pick, setOpen
+
+    local overlay = Instance.new("TextButton")
+    overlay.Name = "Palette"
+    overlay.Size = UDim2.new(1, 0, 1, 0)
+    overlay.BackgroundColor3 = Color3.new(0, 0, 0)
+    overlay.BackgroundTransparency = 1
+    overlay.AutoButtonColor = false
+    overlay.Text = ""
+    overlay.Visible = false
+    overlay.Parent = gui
+
+    local panel = Instance.new("CanvasGroup")
+    panel.AnchorPoint = Vector2.new(0.5, 0)
+    panel.Position = UDim2.new(0.5, 0, 0.18, 0)
+    panel.Size = UDim2.new(0, 520, 0, 76)
+    panel.BackgroundColor3 = COL.header
+    panel.BorderSizePixel = 0
+    panel.Active = true
+    panel.GroupTransparency = 1
+    panel.Parent = overlay
+    corner(panel, 8)
+    insetBorder(panel, 7, COL.border, 1)
+
+    local prompt = mkLabel(panel, ">", 18, FNT.bold, COL.accent, Enum.TextXAlignment.Center)
+    prompt.Size = UDim2.new(0, 40, 0, 52)
+    onAccent(function() prompt.TextColor3 = COL.accent end)
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, -112, 0, 52)
+    box.Position = UDim2.new(0, 40, 0, 0)
+    box.BackgroundTransparency = 1
+    box.Text = ""
+    box.PlaceholderText = "search settings, e.g. tracers"
+    box.PlaceholderColor3 = COL.dim
+    box.TextColor3 = COL.text
+    box.TextSize = 14
+    box.Font = FNT.med
+    box.TextXAlignment = Enum.TextXAlignment.Left
+    box.ClearTextOnFocus = false
+    box.Parent = panel
+
+    local escTag = mkFrame(panel, UDim2.new(0, 36, 0, 18), UDim2.new(1, -48, 0, 17), COL.field)
+    corner(escTag, 4)
+    stroke(escTag)
+    mkLabel(escTag, "esc", 10, FNT.med, COL.dim, Enum.TextXAlignment.Center)
+
+    local list = Instance.new("Frame")
+    list.BackgroundTransparency = 1
+    list.Size = UDim2.new(1, -16, 0, MAXR * ROWH)
+    list.Position = UDim2.new(0, 8, 0, 54)
+    list.Parent = panel
+
+    local hint = mkLabel(panel, "", 10, FNT.med, COL.dim)
+    hint.Size = UDim2.new(1, -24, 0, 16)
+
+    local rows = {}
+    for i = 1, MAXR do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, 0, 0, ROWH)
+        b.Position = UDim2.new(0, 0, 0, (i - 1) * ROWH)
+        b.BackgroundColor3 = COL.cardHi
+        b.BackgroundTransparency = 1
+        b.AutoButtonColor = false
+        b.Text = ""
+        b.Visible = false
+        b.Parent = list
+        corner(b, 6)
+        local bar = mkFrame(b, UDim2.new(0, 3, 0, 16), UDim2.new(0, 0, 0.5, -8), COL.accent)
+        corner(bar, 2)
+        bar.Visible = false
+        onAccent(function() bar.BackgroundColor3 = COL.accent end)
+        local l = mkLabel(b, "", 12, FNT.med, COL.text)
+        l.Size = UDim2.new(0.5, -14, 1, 0)
+        l.Position = UDim2.new(0, 14, 0, 0)
+        local r = mkLabel(b, "", 11, FNT.med, COL.dim, Enum.TextXAlignment.Right)
+        r.Size = UDim2.new(0.5, -12, 1, 0)
+        r.Position = UDim2.new(0.5, 0, 0, 0)
+        rows[i] = { b = b, bar = bar, l = l, r = r }
+        b.MouseEnter:Connect(function()
+            sel = i
+            restyle()
+        end)
+        -- mouse DOWN, not click: the box loses focus on the same press and closes the panel
+        b.MouseButton1Down:Connect(function() pick(i) end)
+    end
+
+    restyle = function()
+        for i, rw in ipairs(rows) do
+            local on = results[i] ~= nil
+            rw.b.Visible = on
+            local picked = on and i == sel
+            rw.b.BackgroundTransparency = picked and 0.45 or 1
+            rw.bar.Visible = picked
+        end
+    end
+
+    local function refresh()
+        results = RL.search(box.Text)
+        if sel > math.min(#results, MAXR) then sel = 1 end
+        if sel < 1 then sel = 1 end
+        local n = math.min(#results, MAXR)
+        for i, rw in ipairs(rows) do
+            local r = results[i]
+            if r then
+                rw.l.Text = r.e.label
+                rw.r.Text = string.lower(r.e.card) .. "  ·  " .. (RL.files[r.e.tab] or r.e.tab)
+            end
+        end
+        restyle()
+        local listH = n * ROWH
+        hint.Position = UDim2.new(0, 12, 0, 54 + listH + 6)
+        hint.Text = #results .. (#results == 1 and " result" or " results")
+            .. "  ·  up/down select  ·  enter open  ·  esc close"
+        tween(panel, TI.FAST, { Size = UDim2.new(0, 520, 0, 54 + listH + 30) })
+    end
+
+    -- switch to the setting's tab, scroll to its row and flash it
+    local function goTo(e)
+        if not menuOpen then setMenu(true) end
+        selectTab(e.tab)
+        task.delay(0.3, function()
+            local page = pages[e.tab]
+            local row = e.row
+            if not (page and row and row.Parent) then return end
+            local holderFrame = row.Parent
+            if holderFrame:IsA("GuiObject") and not holderFrame.Visible then
+                holderFrame.Visible = true
+                RunService.Heartbeat:Wait()
+            end
+            local sf = page.frame
+            local y = row.AbsolutePosition.Y - sf.AbsolutePosition.Y + sf.CanvasPosition.Y - 24
+            sf.CanvasPosition = Vector2.new(0, math.max(0, y))
+            local flash = mkFrame(row, UDim2.new(1, 0, 1, 0), nil, COL.accent, 0.6)
+            corner(flash, 6)
+            tween(flash, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 })
+            task.delay(1, function() flash:Destroy() end)
+        end)
+    end
+
+    pick = function(i)
+        local r = results[i]
+        if not r then return end
+        setOpen(false)
+        goTo(r.e)
+    end
+
+    setOpen = function(v)
+        if isOpen == v then return end
+        isOpen = v
+        if v then
+            if not menuOpen then setMenu(true) end
+            overlay.Visible = true
+            tween(overlay, TI.FAST, { BackgroundTransparency = 0.55 })
+            panel.GroupTransparency = 1
+            tween(panel, TI.MED, { GroupTransparency = 0 })
+            box.Text = ""
+            sel = 1
+            refresh()
+            box:CaptureFocus()
+            -- the key that opened the palette must not end up in the box
+            task.delay(0.03, function()
+                if isOpen and #box.Text <= 1 then
+                    box.Text = ""
+                end
+            end)
+        else
+            tween(overlay, TI.FAST, { BackgroundTransparency = 1 })
+            tween(panel, TI.FAST, { GroupTransparency = 1 })
+            box:ReleaseFocus()
+            task.delay(0.16, function()
+                if not isOpen then overlay.Visible = false end
+            end)
+        end
+    end
+
+    box:GetPropertyChangedSignal("Text"):Connect(function()
+        if isOpen then
+            sel = 1
+            refresh()
+        end
+    end)
+    box.FocusLost:Connect(function(enter)
+        if enter then
+            pick(sel)
+        elseif isOpen then
+            setOpen(false)
+        end
+    end)
+    overlay.MouseButton1Click:Connect(function() setOpen(false) end)
+    RL.launcher.MouseButton1Click:Connect(function() setOpen(true) end)
+
+    RL.track(UserInputService.InputBegan:Connect(function(i)
+        if not isOpen then return end
+        local n = math.min(#results, MAXR)
+        if i.KeyCode == Enum.KeyCode.Down then
+            sel = math.min(sel + 1, math.max(n, 1))
+            restyle()
+        elseif i.KeyCode == Enum.KeyCode.Up then
+            sel = math.max(sel - 1, 1)
+            restyle()
+        end
+    end))
+
+    RL.openPalette = function() setOpen(not isOpen) end
+end)()
+
+-- ---- console tab: live view of everything the script prints ----
+;(function()
+    local root = pages["Console"].frame
+
+    local bar = mkFrame(root, UDim2.new(1, -24, 0, 30), UDim2.new(0, 12, 0, 12), COL.bg, 1)
+    local cmd = mkLabel(bar, "$ tail -f roblow.log", 12, FNT.med, COL.dim)
+    cmd.Size = UDim2.new(0.6, 0, 1, 0)
+
+    local function smallBtn(text, xoff)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0, 64, 0, 26)
+        b.Position = UDim2.new(1, xoff, 0.5, -13)
+        b.BackgroundColor3 = COL.field
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Text = text
+        b.Font = FNT.med
+        b.TextSize = 11
+        b.TextColor3 = COL.text
+        b.Parent = bar
+        corner(b, 6)
+        local st = stroke(b)
+        b.MouseEnter:Connect(function() tween(st, TI.FAST, { Color = COL.accent }) end)
+        b.MouseLeave:Connect(function() tween(st, TI.FAST, { Color = COL.border }) end)
+        return b
+    end
+    local copyB = smallBtn("copy", -136)
+    local clearB = smallBtn("clear", -68)
+
+    local boxF = mkFrame(root, UDim2.new(1, -24, 1, -62), UDim2.new(0, 12, 0, 50), COL.field)
+    corner(boxF, 6)
+    stroke(boxF)
+
+    local scroller = Instance.new("ScrollingFrame")
+    scroller.Size = UDim2.new(1, -8, 1, -8)
+    scroller.Position = UDim2.new(0, 4, 0, 4)
+    scroller.BackgroundTransparency = 1
+    scroller.BorderSizePixel = 0
+    scroller.ScrollBarThickness = 3
+    scroller.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroller.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroller.Parent = boxF
+    onAccent(function() scroller.ScrollBarImageColor3 = COL.accent end)
+
+    local logLabel = Instance.new("TextLabel")
+    logLabel.Size = UDim2.new(1, -8, 0, 0)
+    logLabel.AutomaticSize = Enum.AutomaticSize.Y
+    logLabel.BackgroundTransparency = 1
+    logLabel.RichText = true
+    logLabel.TextWrapped = true
+    logLabel.Text = ""
+    logLabel.TextSize = 11
+    logLabel.Font = FNT.med
+    logLabel.TextColor3 = COL.text
+    logLabel.TextXAlignment = Enum.TextXAlignment.Left
+    logLabel.TextYAlignment = Enum.TextYAlignment.Top
+    logLabel.Parent = scroller
+    do
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0, 6)
+        pad.PaddingTop = UDim.new(0, 4)
+        pad.PaddingBottom = UDim.new(0, 4)
+        pad.Parent = logLabel
+    end
+
+    local dirty = true
+    local last = 0
+    RL.onLog = function() dirty = true end
+
+    local function render()
+        local out = {}
+        for i, e in ipairs(RL.logs) do
+            out[i] = RL.fmt(e)
+        end
+        logLabel.Text = table.concat(out, "\n")
+    end
+
+    RL.track(RunService.Heartbeat:Connect(function()
+        if not dirty or activeTab ~= "Console" or not menuOpen then return end
+        local now = os.clock()
+        if now - last < 0.25 then return end
+        last = now
+        dirty = false
+        local atBottom = scroller.CanvasPosition.Y >= scroller.AbsoluteCanvasSize.Y - scroller.AbsoluteSize.Y - 24
+        render()
+        if atBottom then
+            task.defer(function() scroller.CanvasPosition = Vector2.new(0, 1e6) end)
+        end
+    end))
+
+    clearB.MouseButton1Click:Connect(function()
+        for k in pairs(RL.logs) do RL.logs[k] = nil end
+        dirty = true
+    end)
+    copyB.MouseButton1Click:Connect(function()
+        local lines = {}
+        for i, e in ipairs(RL.logs) do lines[i] = "[" .. e.t .. "] " .. e.text end
+        local clip = setclipboard or toclipboard
+        if type(clip) == "function" and pcall(clip, table.concat(lines, "\n")) then
+            notify("Console", #lines .. " lines copied", COL.ok, true)
+        else
+            notify("Console", "this executor has no clipboard function", COL.warn, true)
+        end
+    end)
+end)()
+
 -- ---- input ----
 RL.track(UserInputService.InputBegan:Connect(function(i, g)
     if rebinding and i.UserInputType == Enum.UserInputType.Keyboard then
@@ -3557,6 +4115,11 @@ RL.track(UserInputService.InputBegan:Connect(function(i, g)
     end
     -- the sky key is checked before the gameProcessed gate: games that bind it swallow it otherwise
     if not UserInputService:GetFocusedTextBox() then
+        if i.KeyCode == Enum.KeyCode.K
+            and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)) then
+            if RL.openPalette then RL.openPalette() end
+            return
+        end
         if i.KeyCode == SKY.CycleKey then
             skyCycle()
             refreshAll()
@@ -3594,7 +4157,8 @@ do
             end)
             local pingMs = (ok and type(ping) == "number") and math.floor(ping + 0.5) or 0
             local line = fps .. " fps  ·  " .. pingMs .. " ms"
-            footR.Text = "v3.2  ·  " .. line
+            footR.Text = "v3.4  ·  " .. line
+            if RL.statusDot then RL.statusDot.BackgroundColor3 = silentHooked and COL.ok or COL.bad end
             wmLabel.Text = "RobLow  |  " .. line .. "  |  " .. #Players:GetPlayers() .. " players"
         end
         if menuOpen then
@@ -4074,6 +4638,228 @@ do
     end
 end
 
+-- ===================== GAME UTILITIES =====================
+-- game-agnostic: nothing here knows a specific game's remotes, folders or internals.
+
+-- anti afk: the idle kick fires Player.Idled, answer it with a fake right click
+do
+    RL.track(LocalPlayer.Idled:Connect(function()
+        if not cfg.AntiAfk then return end
+        pcall(function()
+            local vu = game:GetService("VirtualUser")
+            vu:CaptureController()
+            vu:ClickButton2(Vector2.new(0, 0))
+        end)
+    end))
+end
+
+-- auto clicker: one click per interval, at the cursor, never while the menu or a text box is open
+do
+    local vim = nil
+    pcall(function() vim = game:GetService("VirtualInputManager") end)
+
+    RL.clickMethod = function()
+        if type(mouse1click) == "function" then return "mouse1click" end
+        if vim then return "VirtualInputManager" end
+        return "VirtualUser"
+    end
+
+    local function click()
+        local m = UserInputService:GetMouseLocation()
+        if type(mouse1click) == "function" then
+            mouse1click()
+        elseif vim then
+            vim:SendMouseButtonEvent(m.X, m.Y, 0, true, game, 1)
+            vim:SendMouseButtonEvent(m.X, m.Y, 0, false, game, 1)
+        else
+            game:GetService("VirtualUser"):ClickButton1(m)
+        end
+    end
+
+    local acc = 0
+    RL.track(RunService.Heartbeat:Connect(function(dt)
+        if not cfg.AutoClick then
+            acc = 0
+            return
+        end
+        if menuOpen or UserInputService:GetFocusedTextBox() then return end
+        acc = acc + dt
+        local interval = 1 / math.max(cfg.ClickCps, 1)
+        if acc >= interval then
+            acc = acc % interval   -- at most one click per frame
+            pcall(click)
+        end
+    end))
+
+    RL.track(UserInputService.InputBegan:Connect(function(i, g)
+        if g or RL.acKey == Enum.KeyCode.Unknown then return end
+        if i.KeyCode == RL.acKey then
+            cfg.AutoClick = not cfg.AutoClick
+            refreshAll()
+            notify("Auto Clicker", cfg.AutoClick and "enabled" or "disabled", cfg.AutoClick and COL.accent or COL.dim)
+        end
+    end))
+end
+
+-- fps boost: particles, trails and beams off, shadows and post effects off, lowest quality level. everything is put back.
+do
+    local FX = { "ParticleEmitter", "Trail", "Beam", "Smoke", "Fire", "Sparkles" }
+    local POST = { "BloomEffect", "BlurEffect", "SunRaysEffect", "DepthOfFieldEffect" }
+    local touched = setmetatable({}, { __mode = "k" })   -- [Instance] = Enabled it had before
+    local saved = nil
+    local on = false
+
+    local function isOneOf(inst, classes)
+        for _, c in ipairs(classes) do
+            if inst:IsA(c) then return true end
+        end
+        return false
+    end
+
+    local function disable(inst)
+        pcall(function()
+            if touched[inst] == nil then touched[inst] = inst.Enabled end
+            inst.Enabled = false
+        end)
+    end
+
+    local function apply()
+        if not saved then
+            saved = { shadows = Lighting.GlobalShadows }
+            pcall(function() saved.quality = settings().Rendering.QualityLevel end)
+        end
+        pcall(function() Lighting.GlobalShadows = false end)
+        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+        for _, d in ipairs(Lighting:GetChildren()) do
+            if isOneOf(d, POST) then disable(d) end
+        end
+        task.spawn(function()
+            local n = 0
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if on and isOneOf(d, FX) then disable(d) end
+                n = n + 1
+                if n % 3000 == 0 then task.wait() end
+            end
+        end)
+    end
+
+    local function restore()
+        for inst, was in pairs(touched) do
+            pcall(function() inst.Enabled = was end)
+            touched[inst] = nil
+        end
+        if saved then
+            pcall(function() Lighting.GlobalShadows = saved.shadows end)
+            if saved.quality then pcall(function() settings().Rendering.QualityLevel = saved.quality end) end
+            saved = nil
+        end
+    end
+    RL.fpsRestore = function()
+        on = false
+        restore()
+    end
+
+    RL.track(workspace.DescendantAdded:Connect(function(d)
+        if on and isOneOf(d, FX) then disable(d) end
+    end))
+    RL.track(RunService.Heartbeat:Connect(function()
+        if cfg.FpsBoost and not on then
+            on = true
+            apply()
+        elseif not cfg.FpsBoost and on then
+            on = false
+            restore()
+        end
+    end))
+end
+
+-- session: rejoin and server hop through TeleportService and Roblox's public server list
+do
+    local function tp() return game:GetService("TeleportService") end
+
+    RL.rejoin = function()
+        local alone = #Players:GetPlayers() <= 1
+        notify("Session", alone and "alone here, joining a fresh server" or "rejoining this server", COL.accent, true)
+        pcall(function()
+            if alone then
+                tp():Teleport(game.PlaceId, LocalPlayer)
+            else
+                tp():TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+            end
+        end)
+    end
+
+    RL.hop = function()
+        local url = "https://games.roblox.com/v1/games/" .. string.format("%.0f", game.PlaceId)
+            .. "/servers/Public?sortOrder=Asc&limit=100"
+        local ok, body = pcall(function() return game:HttpGet(url) end)
+        if not ok then
+            notify("Server hop", "could not reach the server list", COL.bad, true)
+            return
+        end
+        local okJ, data = pcall(function() return HttpService:JSONDecode(body) end)
+        local pick = okJ and type(data) == "table" and RL.pickServer(data.data, game.JobId) or nil
+        if not pick then
+            notify("Server hop", "no other server with a free slot", COL.warn, true)
+            return
+        end
+        notify("Server hop", "joining " .. string.sub(pick.id, 1, 8), COL.accent, true)
+        pcall(function() tp():TeleportToPlaceInstance(game.PlaceId, pick.id, LocalPlayer) end)
+    end
+end
+
+-- remote logger: one hook on __namecall, installed the first time it is switched on.
+-- logs FireServer / InvokeServer calls into the console, identical repeats within a second are dropped.
+-- [hook | needs hookmetamethod, getnamecallmethod, checkcaller | not confirmed on every executor]
+do
+    local installed = false
+    local recent, recentN = {}, 0
+
+    local function seen(remote, method, ...)
+        local okName, name = pcall(function() return remote:GetFullName() end)
+        local line, key = RL.remoteLine(okName and name or "?", method, ...)
+        local now = os.clock()
+        if recent[key] and now - recent[key] < 1 then return end
+        if recentN > 400 then
+            recent, recentN = {}, 0
+        end
+        if not recent[key] then recentN = recentN + 1 end
+        recent[key] = now
+        print(line)
+    end
+
+    RL.remoteInstall = function()
+        if installed then return true end
+        if not (type(hookmetamethod) == "function" and type(getnamecallmethod) == "function"
+            and type(checkcaller) == "function") then
+            return false
+        end
+        local ncc = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+        local old
+        local ok = pcall(function()
+            old = hookmetamethod(game, "__namecall", ncc(function(self, ...)
+                if cfg.RemoteLog and not checkcaller() then
+                    local method = getnamecallmethod()
+                    if method == "FireServer" or method == "InvokeServer" then
+                        pcall(seen, self, method, ...)
+                        -- logging made namecalls of its own, put the original one back before passing through
+                        if type(setnamecallmethod) == "function" then setnamecallmethod(method) end
+                    end
+                end
+                return old(self, ...)
+            end))
+        end)
+        installed = ok
+        return ok
+    end
+
+    RL.remoteState = function()
+        if installed then return "installed", COL.ok end
+        if cfg.RemoteLog then return "unavailable", COL.bad end
+        return "off", COL.dim
+    end
+end
+
 -- ===================== UNLOAD =====================
 -- called by the next execution of this script (see the top of the file)
 RL.env.RobLowUnload = function()
@@ -4093,6 +4879,8 @@ RL.env.RobLowUnload = function()
     if fovCircle then pcall(function() fovCircle:Remove() end) end
     if ESPX.folder then pcall(function() ESPX.folder:Destroy() end) end
     if RL.car.destroy then pcall(RL.car.destroy) end
+    cfg.RemoteLog = false
+    if RL.fpsRestore then pcall(RL.fpsRestore) end
     cfg.AntiRecoil = false
     pcall(weaponRefresh)
     pcall(tungRemove)
